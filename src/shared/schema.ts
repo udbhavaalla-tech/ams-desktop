@@ -28,6 +28,193 @@ export const migrations: Array<[number, string, string]> = [
     CREATE INDEX IF NOT EXISTS idx_timetable_day ON timetable_sessions(day_of_week);
     CREATE INDEX IF NOT EXISTS idx_availability_day ON availability(day_of_week);
   `],
+  [4, 'agent_command_centre', `
+    CREATE TABLE IF NOT EXISTS ai_divisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      color TEXT NOT NULL DEFAULT '#8b5cf6',
+      description TEXT,
+      active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS ai_projects (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      division_id INTEGER NOT NULL REFERENCES ai_divisions(id) ON DELETE RESTRICT,
+      description TEXT,
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','completed','archived')),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(name, division_id)
+    );
+    CREATE TABLE IF NOT EXISTS ai_tools (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT,
+      category TEXT NOT NULL DEFAULT 'General',
+      access_type TEXT NOT NULL DEFAULT 'Web',
+      modalities TEXT NOT NULL DEFAULT '[]',
+      capabilities TEXT NOT NULL DEFAULT '[]',
+      website TEXT,
+      notes TEXT,
+      availability_status TEXT NOT NULL DEFAULT 'Available'
+        CHECK(availability_status IN ('Available','Limited','Unavailable','Disabled')),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(name, provider, model)
+    );
+    CREATE TABLE IF NOT EXISTS ai_agents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      avatar TEXT,
+      model_name TEXT,
+      primary_division_id INTEGER NOT NULL REFERENCES ai_divisions(id) ON DELETE RESTRICT,
+      role TEXT NOT NULL,
+      responsibility TEXT NOT NULL,
+      description TEXT,
+      specializations TEXT NOT NULL DEFAULT '[]',
+      capabilities TEXT NOT NULL DEFAULT '[]',
+      modalities TEXT NOT NULL DEFAULT '[]',
+      current_status TEXT NOT NULL DEFAULT 'Available'
+        CHECK(current_status IN ('Available','Working','Waiting','Offline','Disabled')),
+      instructions TEXT,
+      notes TEXT,
+      archived_at TEXT,
+      archived_status TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      last_active_at TEXT,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS ai_agent_tools (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agent_id INTEGER NOT NULL REFERENCES ai_agents(id) ON DELETE CASCADE,
+      tool_id INTEGER NOT NULL REFERENCES ai_tools(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(agent_id, tool_id)
+    );
+    CREATE TABLE IF NOT EXISTS ai_agent_projects (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agent_id INTEGER NOT NULL REFERENCES ai_agents(id) ON DELETE RESTRICT,
+      project_id INTEGER NOT NULL REFERENCES ai_projects(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(agent_id, project_id)
+    );
+    CREATE TABLE IF NOT EXISTS agent_tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agent_id INTEGER NOT NULL REFERENCES ai_agents(id) ON DELETE RESTRICT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'assigned'
+        CHECK(status IN ('assigned','working','completed','cancelled')),
+      assigned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      completed_at TEXT,
+      notes TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS task_agents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agent_id INTEGER NOT NULL REFERENCES ai_agents(id) ON DELETE RESTRICT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(agent_id, task_id)
+    );
+    CREATE TRIGGER IF NOT EXISTS trg_agent_tasks_insert_link
+      AFTER INSERT ON agent_tasks BEGIN
+        INSERT OR IGNORE INTO task_agents(agent_id, task_id, created_at)
+        VALUES (NEW.agent_id, NEW.task_id, NEW.assigned_at);
+      END;
+    CREATE TRIGGER IF NOT EXISTS trg_agent_tasks_delete_link
+      AFTER DELETE ON agent_tasks BEGIN
+        DELETE FROM task_agents
+        WHERE agent_id = OLD.agent_id AND task_id = OLD.task_id
+          AND NOT EXISTS (
+            SELECT 1 FROM agent_tasks
+            WHERE agent_id = OLD.agent_id AND task_id = OLD.task_id
+          );
+      END;
+    CREATE TRIGGER IF NOT EXISTS trg_agent_tasks_update_link
+      AFTER UPDATE OF agent_id, task_id ON agent_tasks BEGIN
+        DELETE FROM task_agents
+        WHERE agent_id = OLD.agent_id AND task_id = OLD.task_id
+          AND NOT EXISTS (
+            SELECT 1 FROM agent_tasks
+            WHERE agent_id = OLD.agent_id AND task_id = OLD.task_id
+          );
+        INSERT OR IGNORE INTO task_agents(agent_id, task_id, created_at)
+        VALUES (NEW.agent_id, NEW.task_id, NEW.assigned_at);
+      END;
+    CREATE TABLE IF NOT EXISTS agent_activity (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agent_id INTEGER NOT NULL REFERENCES ai_agents(id) ON DELETE RESTRICT,
+      activity_type TEXT NOT NULL,
+      description TEXT NOT NULL,
+      task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+      project_id INTEGER REFERENCES ai_projects(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS work_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agent_id INTEGER NOT NULL REFERENCES ai_agents(id) ON DELETE RESTRICT,
+      task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+      started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      ended_at TEXT,
+      status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running','completed','cancelled')),
+      summary TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TRIGGER IF NOT EXISTS trg_agent_task_activity_insert
+      AFTER INSERT ON agent_tasks BEGIN
+        INSERT INTO agent_activity(agent_id, activity_type, description, task_id, created_at)
+        VALUES (NEW.agent_id, 'task_assigned', 'Task assignment created.', NEW.task_id, NEW.assigned_at);
+        UPDATE ai_agents SET last_active_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = NEW.agent_id;
+      END;
+    CREATE TRIGGER IF NOT EXISTS trg_agent_task_activity_update
+      AFTER UPDATE OF status ON agent_tasks
+      WHEN NEW.status <> OLD.status BEGIN
+        INSERT INTO agent_activity(agent_id, activity_type, description, task_id)
+        VALUES (NEW.agent_id, 'task_' || NEW.status, 'Task assignment moved to ' || NEW.status || '.', NEW.task_id);
+        UPDATE ai_agents SET last_active_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = NEW.agent_id;
+      END;
+    CREATE TRIGGER IF NOT EXISTS trg_work_session_activity_insert
+      AFTER INSERT ON work_sessions BEGIN
+        INSERT INTO agent_activity(agent_id, activity_type, description, task_id, created_at)
+        VALUES (NEW.agent_id, 'work_session_started', 'Work session started.', NEW.task_id, NEW.started_at);
+        UPDATE ai_agents SET last_active_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = NEW.agent_id;
+      END;
+    CREATE TRIGGER IF NOT EXISTS trg_work_session_activity_update
+      AFTER UPDATE OF status ON work_sessions
+      WHEN NEW.status <> OLD.status BEGIN
+        INSERT INTO agent_activity(agent_id, activity_type, description, task_id)
+        VALUES (NEW.agent_id, 'work_session_' || NEW.status, 'Work session moved to ' || NEW.status || '.', NEW.task_id);
+        UPDATE ai_agents SET last_active_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = NEW.agent_id;
+      END;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_work_sessions_one_running
+      ON work_sessions(agent_id) WHERE status = 'running';
+    CREATE INDEX IF NOT EXISTS idx_ai_agents_division_status
+      ON ai_agents(primary_division_id, current_status, archived_at);
+    CREATE INDEX IF NOT EXISTS idx_ai_tools_provider ON ai_tools(provider);
+    CREATE INDEX IF NOT EXISTS idx_ai_agent_tools_agent ON ai_agent_tools(agent_id);
+    CREATE INDEX IF NOT EXISTS idx_ai_agent_tools_tool ON ai_agent_tools(tool_id);
+    CREATE INDEX IF NOT EXISTS idx_ai_agent_projects_project ON ai_agent_projects(project_id);
+    CREATE INDEX IF NOT EXISTS idx_agent_tasks_agent_status ON agent_tasks(agent_id, status);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_tasks_one_active_assignment
+      ON agent_tasks(agent_id, task_id) WHERE status IN ('assigned','working');
+    CREATE INDEX IF NOT EXISTS idx_agent_tasks_task ON agent_tasks(task_id);
+    CREATE INDEX IF NOT EXISTS idx_agent_activity_recent ON agent_activity(created_at);
+    CREATE INDEX IF NOT EXISTS idx_agent_activity_agent_recent ON agent_activity(agent_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_work_sessions_agent_recent ON work_sessions(agent_id, started_at);
+    INSERT OR IGNORE INTO ai_divisions(name, color, description) VALUES
+      ('PURPLE — Personal Development and Academics', '#8b5cf6', 'Personal development and academic work.'),
+      ('YELLOW — Creative Projects and Content', '#eab308', 'Creative projects and content work.'),
+      ('GREEN — One For Grind, Organisation and Growth', '#22c55e', 'Organisation and growth.');
+  `],
 ];
 
 export const initialAcademicProfilePreset = `

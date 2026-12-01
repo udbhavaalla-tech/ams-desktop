@@ -45,6 +45,10 @@ function registerIpc(): void {
   ipcMain.handle('db:create', (_event, entity: string, input: Record<string, unknown>) => requireDatabase().create(entity, input));
   ipcMain.handle('db:update', (_event, entity: string, id: number, input: Record<string, unknown>) => requireDatabase().update(entity, id, input));
   ipcMain.handle('db:delete', (_event, entity: string, id: number) => requireDatabase().delete(entity, id));
+  ipcMain.handle('db:save-agent', (_event, id: number | undefined, input: Record<string, unknown>, toolIds: number[], projectIds: number[]) =>
+    requireDatabase().saveAgent(id, input, toolIds, projectIds));
+  ipcMain.handle('db:archive-agent', (_event, id: number) => requireDatabase().archiveAgent(id));
+  ipcMain.handle('db:restore-agent', (_event, id: number) => requireDatabase().restoreAgent(id));
   ipcMain.handle('db:query', (_event, sql: string, params?: unknown[]) => requireDatabase().custom(sql, params));
   ipcMain.handle('backup:create', async () => {
     const result = await dialog.showSaveDialog(win!, {

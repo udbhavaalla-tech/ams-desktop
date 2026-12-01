@@ -10,6 +10,7 @@ import Habits from './pages/Habits';
 import StudySessions from './pages/StudySessions';
 import Analytics from './pages/Analytics';
 import Settings from './pages/Settings';
+import AIAgentsCorner from './pages/AIAgentsCorner';
 
 const navigation = [
   ['Dashboard', '/'],
@@ -20,6 +21,7 @@ const navigation = [
   ['Reminders', '/reminders'],
   ['Habit Tracker', '/habits'],
   ['Study Sessions', '/study'],
+  ['AI Command Centre', '/ai-agents'],
   ['Analytics', '/analytics'],
   ['Settings', '/settings'],
 ];
@@ -75,6 +77,7 @@ function Layout() {
             <Route path="/reminders" element={<Reminders />} />
             <Route path="/habits" element={<Habits />} />
             <Route path="/study" element={<StudySessions />} />
+            <Route path="/ai-agents" element={<AIAgentsCorner />} />
             <Route path="/analytics" element={<Analytics />} />
             <Route path="/settings" element={<Settings />} />
           </Routes>
