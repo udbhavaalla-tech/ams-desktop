@@ -11,6 +11,7 @@ import StudySessions from './pages/StudySessions';
 import Analytics from './pages/Analytics';
 import Settings from './pages/Settings';
 import AIAgentsCorner from './pages/AIAgentsCorner';
+import TaskDelegation from './pages/TaskDelegation';
 
 const navigation = [
   ['Dashboard', '/'],
@@ -18,6 +19,7 @@ const navigation = [
   ['Calendar', '/calendar'],
   ['Timetable', '/timetable'],
   ['Tasks and Assignments', '/tasks'],
+  ['Delegation & Review', '/delegation'],
   ['Reminders', '/reminders'],
   ['Habit Tracker', '/habits'],
   ['Study Sessions', '/study'],
@@ -74,6 +76,7 @@ function Layout() {
             <Route path="/calendar" element={<Calendar />} />
             <Route path="/timetable" element={<Timetable />} />
             <Route path="/tasks" element={<Tasks />} />
+            <Route path="/delegation" element={<TaskDelegation />} />
             <Route path="/reminders" element={<Reminders />} />
             <Route path="/habits" element={<Habits />} />
             <Route path="/study" element={<StudySessions />} />

@@ -12,6 +12,13 @@ contextBridge.exposeInMainWorld('ams', {
       ipcRenderer.invoke('db:save-agent', id, input, toolIds, projectIds),
     archiveAgent: (id: number) => ipcRenderer.invoke('db:archive-agent', id),
     restoreAgent: (id: number) => ipcRenderer.invoke('db:restore-agent', id),
+    saveDelegatedTask: (id: number | undefined, input: Record<string, unknown>, assignments: Array<{ agent_id: number; responsibility: string }>, toolIds: number[]) =>
+      ipcRenderer.invoke('task:save', id, input, assignments, toolIds),
+    transitionTask: (id: number, status: string) => ipcRenderer.invoke('task:transition', id, status),
+    submitTask: (taskId: number, assignmentId: number, output: string, notes?: string) =>
+      ipcRenderer.invoke('task:submit', taskId, assignmentId, output, notes),
+    reviewTask: (taskId: number, decision: string, feedback: string, reviewer?: string) =>
+      ipcRenderer.invoke('task:review', taskId, decision, feedback, reviewer),
     query: (sql: string, params?: unknown[]) => ipcRenderer.invoke('db:query', sql, params),
   },
   backup: () => ipcRenderer.invoke('backup:create'),

@@ -17,6 +17,43 @@ export function detectOverlap(
   return existing.some(item => item.day === candidate.day && rangesOverlap(candidate, item));
 }
 
+export function findTimetableConflict(
+  candidate: { id?: number; title: string; day: string; start: string; end: string; active: number | boolean },
+  existing: Array<{ id: number; title: string; day_of_week: number | string; start_time: string; end_time: string; active: number | boolean }>,
+): string | null {
+  if (Number(candidate.active) !== 1 && candidate.active !== true) return null;
+  for (const item of existing) {
+    if (candidate.id !== undefined && Number(item.id) === Number(candidate.id)) continue;
+    if (Number(item.active) !== 1 && item.active !== true) continue;
+    if (String(item.day_of_week) !== candidate.day) continue;
+    if (item.title.trim().toLowerCase() === candidate.title.trim().toLowerCase() &&
+      item.start_time === candidate.start &&
+      item.end_time === candidate.end) {
+      return 'Duplicate timetable session';
+    }
+    if (rangesOverlap(
+      { start: candidate.start, end: candidate.end },
+      { start: item.start_time, end: item.end_time },
+    )) {
+      return `Timetable session overlaps "${item.title}"`;
+    }
+  }
+  return null;
+}
+
+export function isTaskOverdue(status: string | undefined, dueAt: string | null | undefined, now = new Date()): boolean {
+  if (!dueAt || status === 'completed') return false;
+  const due = new Date(dueAt);
+  return !isNaN(due.getTime()) && due.getTime() < now.getTime();
+}
+
+export function taskPriorityRank(priority: string | undefined): number {
+  if (priority === 'high') return 3;
+  if (priority === 'medium') return 2;
+  if (priority === 'low') return 1;
+  return 0;
+}
+
 export function calculateSyllabusCompletion(topics: Array<{ completed: number }>): number {
   if (!topics.length) return 0;
   return Math.round((topics.filter(topic => topic.completed === 1).length / topics.length) * 100);

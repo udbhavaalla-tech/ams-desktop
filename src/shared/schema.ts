@@ -215,6 +215,75 @@ export const migrations: Array<[number, string, string]> = [
       ('YELLOW — Creative Projects and Content', '#eab308', 'Creative projects and content work.'),
       ('GREEN — One For Grind, Organisation and Growth', '#22c55e', 'Organisation and growth.');
   `],
+  [6, 'task_delegation_and_director_review', `
+    ALTER TABLE agent_tasks
+      ADD COLUMN responsibility TEXT NOT NULL DEFAULT '';
+    CREATE TABLE IF NOT EXISTS task_workflows (
+      task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+      project_id INTEGER REFERENCES ai_projects(id) ON DELETE SET NULL,
+      division_id INTEGER REFERENCES ai_divisions(id) ON DELETE SET NULL,
+      modality TEXT NOT NULL DEFAULT 'text',
+      execution_status TEXT NOT NULL DEFAULT 'inbox'
+        CHECK(execution_status IN ('inbox','planned','assigned','in_progress','waiting','completed','blocked','cancelled')),
+      review_status TEXT NOT NULL DEFAULT 'not_submitted'
+        CHECK(review_status IN ('not_submitted','submitted','revision_requested','approved','rejected')),
+      input_reference TEXT,
+      expected_output TEXT,
+      notes TEXT,
+      actual_output TEXT,
+      started_at TEXT,
+      completed_at TEXT,
+      submitted_at TEXT,
+      submitted_by_assignment_id INTEGER REFERENCES agent_tasks(id) ON DELETE SET NULL,
+      reviewed_at TEXT,
+      reviewed_by TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS task_tools (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      tool_id INTEGER NOT NULL REFERENCES ai_tools(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(task_id, tool_id)
+    );
+    CREATE TABLE IF NOT EXISTS task_submissions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      assignment_id INTEGER NOT NULL REFERENCES agent_tasks(id) ON DELETE RESTRICT,
+      revision_number INTEGER NOT NULL CHECK(revision_number > 0),
+      actual_output TEXT NOT NULL,
+      notes TEXT,
+      submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(task_id, revision_number)
+    );
+    CREATE TABLE IF NOT EXISTS task_reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      submission_id INTEGER NOT NULL REFERENCES task_submissions(id) ON DELETE CASCADE,
+      decision TEXT NOT NULL CHECK(decision IN ('approved','revision_requested','rejected','feedback')),
+      reviewed_by TEXT NOT NULL,
+      feedback TEXT NOT NULL DEFAULT '',
+      reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS task_activity (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL,
+      actor_type TEXT NOT NULL CHECK(actor_type IN ('director','agent','system')),
+      actor_id INTEGER,
+      description TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_task_workflows_execution ON task_workflows(execution_status, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_task_workflows_review ON task_workflows(review_status, submitted_at);
+    CREATE INDEX IF NOT EXISTS idx_task_tools_task ON task_tools(task_id);
+    CREATE INDEX IF NOT EXISTS idx_task_submissions_task ON task_submissions(task_id, revision_number);
+    CREATE INDEX IF NOT EXISTS idx_task_reviews_task ON task_reviews(task_id, reviewed_at);
+    CREATE INDEX IF NOT EXISTS idx_task_activity_task_recent ON task_activity(task_id, created_at);
+  `],
 ];
 
 export const initialAcademicProfilePreset = `

@@ -1,9 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useRows } from '../hooks/useRows';
 import { Stat, Empty, Loading, PageHeading, ErrorBanner, SubNav } from '../components/ui';
-import { Crud, type Field } from '../components/Crud';
 import { format } from 'date-fns';
-import { calculateHabitStreak, elapsedSeconds, formatDate } from '../shared/business';
+import { elapsedSeconds, formatDate } from '../shared/business';
 
 interface Subject {
   id: number;
@@ -27,6 +26,7 @@ interface StudySession {
 export default function StudySessions() {
   const [error, setError] = useState<string>('');
   const [activeFilter, setActiveFilter] = useState<string>('all');
+  const [savingSession, setSavingSession] = useState(false);
 
   // Load database rows
   const subjectsResult = useRows('subjects', 'name ASC');
@@ -45,8 +45,8 @@ export default function StudySessions() {
   }, [subjects]);
 
   // 1. FOCUS TIMER STATE (persisted in localStorage)
-  const [timerTitle, setTimerTitle] = useState<string>('');
-  const [timerSubjectId, setTimerSubjectId] = useState<string>('');
+  const [timerTitle, setTimerTitle] = useState<string>(() => localStorage.getItem('ams-timer-title') || '');
+  const [timerSubjectId, setTimerSubjectId] = useState<string>(() => localStorage.getItem('ams-timer-subject') || '');
   const [running, setRunning] = useState<boolean>(() => localStorage.getItem('ams-timer-running') === '1');
   const [elapsed, setElapsed] = useState<number>(() => Number(localStorage.getItem('ams-timer-elapsed') || 0));
   const [elapsedBase, setElapsedBase] = useState<number>(() => Number(localStorage.getItem('ams-timer-elapsed') || 0));
@@ -72,11 +72,17 @@ export default function StudySessions() {
   // Timer: Start
   const handleStart = () => {
     const now = Date.now();
+    if (!timerTitle.trim()) {
+      setError('Please provide a title before starting the timer.');
+      return;
+    }
     setStartedAt(now);
     setElapsedBase(elapsed);
     setRunning(true);
     localStorage.setItem('ams-timer-started', String(now));
     localStorage.setItem('ams-timer-running', '1');
+    localStorage.setItem('ams-timer-title', timerTitle);
+    localStorage.setItem('ams-timer-subject', timerSubjectId);
     setError('');
   };
 
@@ -110,10 +116,15 @@ export default function StudySessions() {
     localStorage.setItem('ams-timer-running', '0');
     localStorage.removeItem('ams-timer-elapsed');
     localStorage.removeItem('ams-timer-started');
+    localStorage.removeItem('ams-timer-title');
+    localStorage.removeItem('ams-timer-subject');
+    setTimerTitle('');
+    setTimerSubjectId('');
   };
 
   // Timer: Finish & Save
   const handleFinish = async () => {
+    if (savingSession) return;
     if (!timerTitle.trim()) {
       setError('Please provide a title for the study session.');
       return;
@@ -129,6 +140,7 @@ export default function StudySessions() {
     const startTime = new Date(now.getTime() - currentSeconds * 1000);
     const durationMinutes = Math.max(1, Math.round(currentSeconds / 60));
 
+    setSavingSession(true);
     try {
       await window.ams.db.create('study_sessions', {
         title: timerTitle.trim(),
@@ -150,6 +162,8 @@ export default function StudySessions() {
       localStorage.setItem('ams-timer-running', '0');
       localStorage.removeItem('ams-timer-elapsed');
       localStorage.removeItem('ams-timer-started');
+      localStorage.removeItem('ams-timer-title');
+      localStorage.removeItem('ams-timer-subject');
       setError('');
       await reloadSessions();
 
@@ -158,12 +172,15 @@ export default function StudySessions() {
       }
     } catch (err: any) {
       setError(err instanceof Error ? err.message : 'Could not save study session');
+    } finally {
+      setSavingSession(false);
     }
   };
 
   // Manual entry save
   const handleManualSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingSession) return;
     if (!manualTitle.trim()) {
       setError('Title is required for manual study session.');
       return;
@@ -175,6 +192,7 @@ export default function StudySessions() {
       return;
     }
 
+    setSavingSession(true);
     try {
       const startDate = new Date(`${manualDate}T12:00:00`);
       const started_at = startDate.toISOString();
@@ -206,6 +224,8 @@ export default function StudySessions() {
       }
     } catch (err: any) {
       setError(err instanceof Error ? err.message : 'Could not save manual session');
+    } finally {
+      setSavingSession(false);
     }
   };
 
@@ -280,15 +300,6 @@ export default function StudySessions() {
       return true;
     });
   }, [sessions, activeFilter]);
-
-  // Satisfy imports
-  useEffect(() => {
-    if (false as boolean) {
-      void calculateHabitStreak([]);
-      void ({} as Field);
-      void Crud;
-    }
-  }, []);
 
   const displayError = error || subjectsResult.error || sessionsResult.error;
 
@@ -376,8 +387,8 @@ export default function StudySessions() {
                   <button type="button" className="ghost" onClick={handlePause}>
                     Pause
                   </button>
-                  <button type="button" className="primary" onClick={() => void handleFinish()}>
-                    Finish & Save
+                  <button type="button" className="primary" onClick={() => void handleFinish()} disabled={savingSession}>
+                    {savingSession ? 'Saving...' : 'Finish & Save'}
                   </button>
                 </>
               )}
@@ -390,8 +401,8 @@ export default function StudySessions() {
                   <button type="button" className="ghost" onClick={handleReset}>
                     Reset
                   </button>
-                  <button type="button" className="primary" onClick={() => void handleFinish()}>
-                    Finish & Save
+                  <button type="button" className="primary" onClick={() => void handleFinish()} disabled={savingSession}>
+                    {savingSession ? 'Saving...' : 'Finish & Save'}
                   </button>
                 </>
               )}
@@ -467,8 +478,8 @@ export default function StudySessions() {
             </div>
 
             <div className="modal-actions" style={{ borderTop: '1px solid #202940' }}>
-              <button type="submit" className="primary">
-                Save Study Session
+              <button type="submit" className="primary" disabled={savingSession}>
+                {savingSession ? 'Saving...' : 'Save Study Session'}
               </button>
             </div>
           </form>
