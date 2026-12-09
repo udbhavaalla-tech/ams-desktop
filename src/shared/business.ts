@@ -54,6 +54,31 @@ export function taskPriorityRank(priority: string | undefined): number {
   return 0;
 }
 
+export interface PrioritizedTask {
+  id: number;
+  status?: string;
+  priority?: string;
+  due_at?: string | null;
+}
+
+export function taskPriorityScore(task: PrioritizedTask, now = new Date()): number {
+  if (task.status === 'completed') return Number.NEGATIVE_INFINITY;
+  const dueAt = task.due_at ? new Date(task.due_at).getTime() : Number.NaN;
+  const priority = taskPriorityRank(task.priority);
+  if (!Number.isFinite(dueAt)) return priority;
+  const deltaSeconds = (dueAt - now.getTime()) / 1000;
+  return deltaSeconds < 0
+    ? 2_000_000_000 + Math.min(-deltaSeconds, 999_999_999) + priority
+    : 1_000_000_000 - Math.min(deltaSeconds, 999_999_999) + priority;
+}
+
+export function orderTasksByPriority<T extends PrioritizedTask>(tasks: T[], now = new Date()): T[] {
+  return tasks
+    .map((task, index) => ({ task, index, score: taskPriorityScore(task, now) }))
+    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .map(({ task }) => task);
+}
+
 export function calculateSyllabusCompletion(topics: Array<{ completed: number }>): number {
   if (!topics.length) return 0;
   return Math.round((topics.filter(topic => topic.completed === 1).length / topics.length) * 100);
@@ -116,8 +141,67 @@ export function advanceReminderSchedule(
   return next.toISOString();
 }
 
+export function studySessionMinutes(session: {
+  elapsed_seconds?: number | null;
+  duration_minutes?: number | null;
+}): number {
+  const elapsedSeconds = Number(session.elapsed_seconds) || 0;
+  return elapsedSeconds > 0 ? elapsedSeconds / 60 : Number(session.duration_minutes) || 0;
+}
+
+export function executionMetrics(
+  tasks: Array<{ status: string; completed_at?: string | null; estimated_minutes: number }>,
+  sessions: Array<{
+    status: string;
+    started_at: string;
+    elapsed_seconds?: number | null;
+    duration_minutes?: number | null;
+    subject_id: number | null;
+  }>,
+  now = new Date(),
+) {
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const tomorrowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const mondayOffset = (todayStart.getDay() + 6) % 7;
+  const weekStart = new Date(todayStart.getFullYear(), todayStart.getMonth(), todayStart.getDate() - mondayOffset);
+  const isWithin = (date: Date, start: Date, end: Date) => date >= start && date < end;
+  const completedToday = tasks.filter(task => {
+    if (task.status !== 'completed' || !task.completed_at) return false;
+    const completedAt = new Date(task.completed_at);
+    return Number.isFinite(completedAt.getTime()) && isWithin(completedAt, todayStart, tomorrowStart);
+  }).length;
+
+  const subjectSeconds = new Map<string, number>();
+  let studySecondsToday = 0;
+  for (const session of sessions) {
+    if (session.status !== 'completed') continue;
+    const startedAt = new Date(session.started_at);
+    if (!Number.isFinite(startedAt.getTime()) || startedAt >= tomorrowStart) continue;
+    const seconds = Number(session.elapsed_seconds) > 0
+      ? Number(session.elapsed_seconds)
+      : Math.max(0, Number(session.duration_minutes) || 0) * 60;
+    if (isWithin(startedAt, todayStart, tomorrowStart)) studySecondsToday += seconds;
+    if (startedAt >= weekStart) {
+      const subjectId = session.subject_id === null ? 'Unassigned' : String(session.subject_id);
+      subjectSeconds.set(subjectId, (subjectSeconds.get(subjectId) || 0) + seconds);
+    }
+  }
+
+  return {
+    completedToday,
+    studyMinutesToday: studySecondsToday / 60,
+    subjectMinutesThisWeek: [...subjectSeconds.entries()]
+      .map(([subject_id, seconds]) => ({ subject_id, minutes: seconds / 60 })),
+  };
+}
+
 export function analyticsFromRecords(records: {
-  studySessions: Array<{ duration_minutes: number; subject_id: number | null; started_at: string }>;
+  studySessions: Array<{
+    duration_minutes: number;
+    elapsed_seconds?: number | null;
+    subject_id: number | null;
+    started_at: string;
+  }>;
   tasks: Array<{ status: string; priority: string }>;
   habits: Array<{ id: number }>;
   habitEntries: Array<{ completed: number }>;
@@ -125,10 +209,10 @@ export function analyticsFromRecords(records: {
   const subjectMinutes = new Map<string, number>();
   for (const session of records.studySessions) {
     const key = session.subject_id ? String(session.subject_id) : 'Unassigned';
-    subjectMinutes.set(key, (subjectMinutes.get(key) || 0) + session.duration_minutes);
+    subjectMinutes.set(key, (subjectMinutes.get(key) || 0) + studySessionMinutes(session));
   }
   return {
-    totalStudyMinutes: records.studySessions.reduce((sum, item) => sum + item.duration_minutes, 0),
+    totalStudyMinutes: records.studySessions.reduce((sum, item) => sum + studySessionMinutes(item), 0),
     completedTasks: records.tasks.filter(task => task.status === 'completed').length,
     openTasks: records.tasks.filter(task => task.status !== 'completed').length,
     habitCompletionRate: records.habitEntries.length

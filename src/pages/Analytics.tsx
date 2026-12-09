@@ -2,7 +2,13 @@ import { useState, useMemo } from 'react';
 import { useRows } from '../hooks/useRows';
 import { Stat, Empty, Loading, PageHeading, ErrorBanner, SuccessBanner, SubNav } from '../components/ui';
 import { format, startOfWeek, endOfWeek, subDays, isAfter, isBefore, parseISO } from 'date-fns';
-import { analyticsFromRecords, calculateSyllabusCompletion, calculateHabitStreak, formatDate } from '../shared/business';
+import {
+  analyticsFromRecords,
+  calculateSyllabusCompletion,
+  calculateHabitStreak,
+  formatDate,
+  studySessionMinutes,
+} from '../shared/business';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, PieChart, Pie, Cell, LineChart, Line } from 'recharts';
 
 interface StudySessionRow {
@@ -154,6 +160,7 @@ export default function Analytics() {
     return analyticsFromRecords({
       studySessions: sessions.map(s => ({
         duration_minutes: Number(s.duration_minutes) || 0,
+        elapsed_seconds: Number(s.elapsed_seconds) || 0,
         subject_id: s.subject_id,
         started_at: s.started_at,
       })),
@@ -168,7 +175,7 @@ export default function Analytics() {
 
   // 1. Overview stats calculations
   const overviewStats = useMemo(() => {
-    const totalMinutes = sessions.reduce((sum, s) => sum + (Number(s.duration_minutes) || 0), 0);
+    const totalMinutes = sessions.reduce((sum, s) => sum + studySessionMinutes(s), 0);
     const totalHours = (totalMinutes / 60).toFixed(1);
 
     const completedTasksCount = tasks.filter(t => t.status === 'completed').length;
@@ -203,7 +210,7 @@ export default function Analytics() {
 
     let unassignedMinutes = 0;
     for (const session of sessions) {
-      const minutes = Number(session.duration_minutes) || 0;
+      const minutes = studySessionMinutes(session);
       if (session.subject_id && subjectMap.has(session.subject_id)) {
         const name = subjectMap.get(session.subject_id)!;
         minutesMap.set(name, (minutesMap.get(name) || 0) + minutes);
@@ -255,7 +262,7 @@ export default function Analytics() {
       if (sDate) {
         const key = formatDate(sDate);
         if (dayMap.has(key)) {
-          dayMap.set(key, (dayMap.get(key) || 0) + (Number(session.duration_minutes) || 0));
+          dayMap.set(key, (dayMap.get(key) || 0) + studySessionMinutes(session));
         }
       }
     }
@@ -292,7 +299,7 @@ export default function Analytics() {
           const isCurrentOrAfterStart = isAfter(sDate, week.start) || sDate.getTime() === week.start.getTime();
           const isCurrentOrBeforeEnd = isBefore(sDate, week.end) || sDate.getTime() === week.end.getTime();
           if (isCurrentOrAfterStart && isCurrentOrBeforeEnd) {
-            mins += Number(session.duration_minutes) || 0;
+            mins += studySessionMinutes(session);
           }
         }
       }

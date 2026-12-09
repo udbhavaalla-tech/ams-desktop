@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useRows } from '../hooks/useRows';
 import { Stat, Empty, Loading, PageHeading, ErrorBanner, SubNav } from '../components/ui';
 import { format } from 'date-fns';
-import { elapsedSeconds, formatDate } from '../shared/business';
+import { elapsedSeconds, formatDate, studySessionMinutes } from '../shared/business';
 
 interface Subject {
   id: number;
@@ -252,7 +252,7 @@ export default function StudySessions() {
   // Stats calculations
   const totalSessions = sessions.length;
   const totalMinutes = useMemo(() => {
-    return sessions.reduce((sum, s) => sum + (Number(s.duration_minutes) || 0), 0);
+    return sessions.reduce((sum, session) => sum + studySessionMinutes(session), 0);
   }, [sessions]);
 
   const totalStudyHours = useMemo(() => {

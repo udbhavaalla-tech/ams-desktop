@@ -47,6 +47,81 @@ const TASK_EXECUTION_TRANSITIONS: Record<string, string[]> = {
   cancelled: ['inbox', 'planned'],
 };
 
+type DatabaseRow = Record<string, SqlValue | undefined>;
+
+const LEGACY_DIVISION_NAMES: Record<string, string> = {
+  'Purple — Personal Development & Academics': 'PURPLE — Personal Development and Academics',
+  'Yellow — Creative & Content Division': 'YELLOW — Creative Projects and Content',
+  'Green — One For Grind & Growth': 'GREEN — One For Grind, Organisation and Growth',
+};
+
+const legacyList = (value: unknown, label: string): string[] => {
+  if (value === null || value === undefined || value === '') return [];
+  if (typeof value !== 'string') throw new Error(`Invalid legacy ${label} value`);
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed)) return parsed.map(String).map(item => item.trim()).filter(Boolean);
+  } catch {
+    return value.split(',').map(item => item.trim()).filter(Boolean);
+  }
+  throw new Error(`Invalid legacy ${label} value`);
+};
+
+const legacyIds = (value: unknown, label: string): number[] => {
+  const parsed = legacyList(value, label);
+  const ids = parsed.map(item => Number(item));
+  if (ids.some(id => !Number.isInteger(id) || id <= 0)) throw new Error(`Invalid legacy ${label} reference`);
+  return [...new Set(ids)];
+};
+
+const legacyAgentStatus = (value: unknown): string => {
+  const status = String(value || '').trim().toLowerCase();
+  const statuses: Record<string, string> = {
+    available: 'Available',
+    working: 'Working',
+    busy: 'Working',
+    waiting: 'Waiting',
+    offline: 'Offline',
+    disabled: 'Disabled',
+  };
+  if (!statuses[status]) throw new Error(`Unsupported legacy agent status: ${status || '(empty)'}`);
+  return statuses[status];
+};
+
+const legacyToolStatus = (value: unknown): string => {
+  const status = String(value || '').trim().toLowerCase();
+  const statuses: Record<string, string> = {
+    active: 'Available',
+    available: 'Available',
+    limited: 'Limited',
+    inactive: 'Unavailable',
+    unavailable: 'Unavailable',
+    disabled: 'Disabled',
+  };
+  if (!statuses[status]) throw new Error(`Unsupported legacy tool status: ${status || '(empty)'}`);
+  return statuses[status];
+};
+
+const legacyTaskState = (value: unknown): { execution: string; assignment: string; submitted: boolean } => {
+  const status = String(value || '').trim().toLowerCase();
+  const states: Record<string, { execution: string; assignment: string; submitted: boolean }> = {
+    inbox: { execution: 'inbox', assignment: 'assigned', submitted: false },
+    planned: { execution: 'planned', assignment: 'assigned', submitted: false },
+    assigned: { execution: 'assigned', assignment: 'assigned', submitted: false },
+    in_progress: { execution: 'in_progress', assignment: 'working', submitted: false },
+    waiting: { execution: 'waiting', assignment: 'assigned', submitted: false },
+    review: { execution: 'completed', assignment: 'completed', submitted: true },
+    revision: { execution: 'in_progress', assignment: 'working', submitted: false },
+    completed: { execution: 'completed', assignment: 'completed', submitted: false },
+    approved: { execution: 'completed', assignment: 'completed', submitted: false },
+    rejected: { execution: 'completed', assignment: 'completed', submitted: false },
+    blocked: { execution: 'blocked', assignment: 'assigned', submitted: false },
+    cancelled: { execution: 'cancelled', assignment: 'cancelled', submitted: false },
+  };
+  if (!states[status]) throw new Error(`Unsupported legacy task status: ${status || '(empty)'}`);
+  return states[status];
+};
+
 export class AmsDatabase {
   private db!: Database;
   private SQL!: SqlJsStatic;
@@ -106,19 +181,408 @@ export class AmsDatabase {
     )`);
     for (const [id, name, sql] of migrations) {
       const result = this.db.exec('SELECT id FROM schema_migrations WHERE id = ?', [id]);
+      if (result.length && id === 7) {
+        const appliedName = this.rows('_migration', 'SELECT name FROM schema_migrations WHERE id = ?', [id]) as Array<{ name: string }>;
+        if (appliedName[0]?.name !== name) throw new Error('Agent schema compatibility migration ledger does not match');
+      }
       if (!result.length) {
+        const isCompatibilityMigration = id === 7;
+        if (isCompatibilityMigration) this.db.run('PRAGMA foreign_keys = OFF');
         this.db.run('BEGIN');
         try {
-          this.db.run(sql);
+          if (isCompatibilityMigration) this.applyAgentSchemaCompatibility();
+          else this.db.run(sql);
           this.db.run('INSERT INTO schema_migrations (id, name) VALUES (?, ?)', [id, name]);
+          if (isCompatibilityMigration) {
+            const violations = this.rows('_migration', 'PRAGMA foreign_key_check') as DatabaseRow[];
+            if (violations.length) throw new Error(`Agent schema migration would leave ${violations.length} foreign-key violation(s)`);
+          }
           this.db.run('COMMIT');
         } catch (error) {
           this.db.run('ROLLBACK');
+          if (isCompatibilityMigration) this.db.run('PRAGMA foreign_keys = ON');
           throw error;
         }
+        if (isCompatibilityMigration) this.db.run('PRAGMA foreign_keys = ON');
       }
     }
     this.persist();
+  }
+
+  private applyAgentSchemaCompatibility(): void {
+    const tableRows = this.rows(
+      '_migration',
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    ) as Array<{ name: string }>;
+    const tables = new Set(tableRows.map(row => row.name));
+    const migrationFour = this.rows('_migration', 'SELECT name FROM schema_migrations WHERE id = 4') as Array<{ name: string }>;
+    const hasAgentTables = ['ai_divisions', 'ai_tools', 'ai_agents', 'agent_tasks', 'agent_activity', 'work_sessions']
+      .some(table => tables.has(table));
+    if (!hasAgentTables) {
+      if (migrationFour.length) throw new Error('Agent schema migration ledger exists without its tables');
+      return;
+    }
+
+    const agentColumns = new Set(
+      (this.rows('_migration', 'PRAGMA table_info(ai_agents)') as Array<{ name: string }>).map(column => column.name),
+    );
+    const isLocalSchema = agentColumns.has('primary_division_id') && agentColumns.has('current_status');
+    const isRemoteSchema = agentColumns.has('tool_id') && agentColumns.has('division_id') && agentColumns.has('status');
+    if (isLocalSchema) {
+      if (migrationFour[0]?.name !== 'agent_command_centre') {
+        throw new Error('Agent schema does not match its migration ledger');
+      }
+      const requiredTables = ['ai_projects', 'ai_agent_tools', 'ai_agent_projects', 'agent_tasks', 'task_agents', 'agent_activity', 'work_sessions'];
+      if (requiredTables.some(table => !tables.has(table))) throw new Error('Local agent schema is incomplete; compatibility migration aborted');
+      return;
+    }
+    if (!isRemoteSchema || migrationFour[0]?.name !== 'ai_agents_corner') {
+      throw new Error('Unrecognized or mixed agent schema; compatibility migration aborted');
+    }
+
+    const requiredColumns: Record<string, string[]> = {
+      ai_divisions: ['id', 'name', 'color', 'description', 'created_at', 'updated_at'],
+      ai_tools: ['id', 'name', 'provider', 'category', 'model', 'access_type', 'modalities', 'capabilities', 'website', 'status', 'notes', 'created_at', 'updated_at'],
+      ai_agents: ['id', 'name', 'avatar', 'tool_id', 'division_id', 'role', 'purpose', 'specialization', 'capabilities', 'modalities', 'status', 'system_prompt', 'notes', 'last_active_at', 'created_at', 'updated_at'],
+      agent_tasks: ['id', 'title', 'description', 'project', 'division_id', 'agent_ids', 'tool_ids', 'priority', 'status', 'modality', 'due_at', 'started_at', 'completed_at', 'input_notes', 'output_result', 'handoff_instructions', 'review_notes', 'created_at', 'updated_at'],
+      agent_activity: ['id', 'event_type', 'description', 'agent_id', 'task_id', 'division_id', 'created_at'],
+      work_sessions: ['id', 'title', 'status', 'started_at', 'last_resumed_at', 'paused_at', 'ended_at', 'elapsed_seconds', 'paused_seconds', 'task_id', 'agent_id', 'division_id', 'summary', 'notes', 'result', 'created_at', 'updated_at'],
+    };
+    for (const [table, required] of Object.entries(requiredColumns)) {
+      if (!tables.has(table)) throw new Error(`Legacy agent schema is missing ${table}`);
+      const columns = new Set(
+        (this.rows('_migration', `PRAGMA table_info(${table})`) as Array<{ name: string }>).map(column => column.name),
+      );
+      if (required.some(column => !columns.has(column))) throw new Error(`Legacy ${table} schema is incomplete`);
+    }
+    if (tables.has('ai_projects') || tables.has('ai_agent_tools') || tables.has('ai_agent_projects')) {
+      throw new Error('Mixed agent schema detected; compatibility migration aborted');
+    }
+    this.convertRemoteAgentSchema(requiredColumns);
+  }
+
+  private convertRemoteAgentSchema(requiredColumns: Record<string, string[]>): void {
+    const migrationSix = migrations.find(([id]) => id === 6);
+    if (!migrationSix) throw new Error('Task workflow migration is unavailable');
+    const appliedSix = this.rows('_migration', 'SELECT name FROM schema_migrations WHERE id = 6') as Array<{ name: string }>;
+    if (appliedSix.length) {
+      if (appliedSix[0].name !== 'task_delegation_and_director_review') {
+        throw new Error('Task workflow migration ledger does not match');
+      }
+    } else {
+      this.db.run(migrationSix[2]);
+      this.db.run('INSERT INTO schema_migrations (id, name) VALUES (6, ?)', [migrationSix[1]]);
+    }
+
+    const sourceTables = ['ai_divisions', 'ai_tools', 'ai_agents', 'agent_tasks', 'agent_activity', 'work_sessions'];
+    const source: Record<string, DatabaseRow[]> = {};
+    for (const table of sourceTables) {
+      source[table] = this.rows('_migration', `SELECT * FROM ${table} ORDER BY id`) as DatabaseRow[];
+      if (this.db.exec(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, [`compat_source_${table}`]).length) {
+        throw new Error(`Compatibility archive already exists for ${table}`);
+      }
+    }
+    const existingWorkflows = Number(this.db.exec('SELECT COUNT(*) FROM task_workflows')[0].values[0][0]);
+    if (existingWorkflows) throw new Error('Task workflow data already exists beside the legacy schema');
+
+    for (const table of sourceTables) {
+      this.db.run(`CREATE TABLE compat_source_${table} AS SELECT * FROM ${table}`);
+    }
+    for (const table of ['work_sessions', 'agent_activity', 'agent_tasks', 'ai_agents', 'ai_tools', 'ai_divisions']) {
+      this.db.run(`DROP TABLE ${table}`);
+    }
+
+    const agentMigration = migrations.find(([id]) => id === 4);
+    if (!agentMigration) throw new Error('Canonical agent schema migration is unavailable');
+    const seedStart = agentMigration[2].indexOf('    INSERT OR IGNORE INTO ai_divisions(name, color, description) VALUES');
+    if (seedStart < 0) throw new Error('Canonical agent schema migration could not be separated from its seed data');
+    const canonicalAgentSchema = agentMigration[2].slice(0, seedStart);
+    this.db.run(canonicalAgentSchema);
+    this.db.run("ALTER TABLE agent_tasks ADD COLUMN responsibility TEXT NOT NULL DEFAULT ''");
+    for (const trigger of [
+      'trg_agent_tasks_insert_link',
+      'trg_agent_tasks_delete_link',
+      'trg_agent_tasks_update_link',
+      'trg_agent_task_activity_insert',
+      'trg_agent_task_activity_update',
+      'trg_work_session_activity_insert',
+      'trg_work_session_activity_update',
+    ]) {
+      this.db.run(`DROP TRIGGER IF EXISTS ${trigger}`);
+    }
+
+    this.db.run(`CREATE TABLE agent_schema_compatibility_id_map (
+      entity TEXT NOT NULL,
+      source_id INTEGER NOT NULL,
+      target_id INTEGER,
+      preservation_note TEXT,
+      PRIMARY KEY(entity, source_id),
+      UNIQUE(entity, target_id)
+    )`);
+
+    const insertedDivisions = new Set<number>();
+    for (const row of source.ai_divisions) {
+      const id = Number(row.id);
+      if (!Number.isInteger(id) || id <= 0 || !String(row.name || '').trim()) throw new Error('Invalid legacy division record');
+      const name = LEGACY_DIVISION_NAMES[String(row.name)] || String(row.name);
+      this.db.run(
+        `INSERT INTO ai_divisions(id, name, color, description, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 1, ?, ?)`,
+        [id, name, row.color ?? '#6366f1', row.description ?? null, row.created_at ?? null, row.updated_at ?? null],
+      );
+      this.addCompatibilityId('ai_divisions', id, id);
+      insertedDivisions.add(id);
+    }
+
+    const sourceToolIds = new Set<number>();
+    for (const row of source.ai_tools) sourceToolIds.add(Number(row.id));
+    for (const row of source.ai_tools) {
+      const id = Number(row.id);
+      if (!Number.isInteger(id) || id <= 0 || !String(row.name || '').trim()) throw new Error('Invalid legacy AI tool record');
+      this.db.run(
+        `INSERT INTO ai_tools(
+          id, name, provider, model, category, access_type, modalities, capabilities, website, notes,
+          availability_status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id, String(row.name), row.provider ?? '', row.model ?? null, row.category ?? 'Other', row.access_type ?? 'Other',
+          JSON.stringify(legacyList(row.modalities, 'tool modalities')),
+          JSON.stringify(legacyList(row.capabilities, 'tool capabilities')),
+          row.website ?? null, row.notes ?? null, legacyToolStatus(row.status),
+          row.created_at ?? null, row.updated_at ?? null,
+        ],
+      );
+      this.addCompatibilityId('ai_tools', id, id);
+    }
+
+    const sourceAgentIds = new Set<number>();
+    const unassignedDivisionId = source.ai_agents.some(row => row.division_id === null || row.division_id === undefined)
+      ? source.ai_divisions.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1
+      : null;
+    if (unassignedDivisionId !== null) {
+      this.db.run(
+        `INSERT INTO ai_divisions(id, name, color, description, active)
+         VALUES (?, 'Legacy unassigned division', '#808080', 'Migration placeholder for legacy agents without a primary division.', 0)`,
+        [unassignedDivisionId],
+      );
+    }
+    for (const row of source.ai_agents) {
+      const id = Number(row.id);
+      const sourceDivisionId = row.division_id === null || row.division_id === undefined ? null : Number(row.division_id);
+      const divisionId = sourceDivisionId ?? unassignedDivisionId;
+      if (!Number.isInteger(id) || id <= 0 || !String(row.name || '').trim() || divisionId === null ||
+          (!insertedDivisions.has(divisionId) && divisionId !== unassignedDivisionId)) {
+        throw new Error('Legacy agent has an invalid ID, name, or division reference');
+      }
+      if (row.tool_id !== null && row.tool_id !== undefined && !sourceToolIds.has(Number(row.tool_id))) {
+        throw new Error(`Legacy agent ${id} references a missing AI tool`);
+      }
+      this.db.run(
+        `INSERT INTO ai_agents(
+          id, name, avatar, model_name, primary_division_id, role, responsibility, description, specializations,
+          capabilities, modalities, current_status, instructions, notes, created_at, last_active_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id, String(row.name), row.avatar ?? null, row.model_name ?? null, divisionId, row.role ?? '',
+          row.purpose ?? '', null, JSON.stringify(legacyList(row.specialization, 'agent specialization')),
+          JSON.stringify(legacyList(row.capabilities, 'agent capabilities')),
+          JSON.stringify(legacyList(row.modalities, 'agent modalities')), legacyAgentStatus(row.status),
+          row.system_prompt ?? null, row.notes ?? null, row.created_at ?? null, row.last_active_at ?? null,
+          row.updated_at ?? null,
+        ],
+      );
+      this.addCompatibilityId('ai_agents', id, id);
+      sourceAgentIds.add(id);
+      if (row.tool_id !== null && row.tool_id !== undefined) {
+        this.db.run(
+          'INSERT INTO ai_agent_tools(agent_id, tool_id, created_at) VALUES (?, ?, ?)',
+          [id, Number(row.tool_id), row.created_at ?? null],
+        );
+      }
+    }
+    const sourceTaskIds = new Set<number>();
+    const sourceTaskAgents = new Map<number, number[]>();
+    const sourceTaskTools = new Map<number, number[]>();
+    for (const row of source.agent_tasks) {
+      const sourceId = Number(row.id);
+      if (!Number.isInteger(sourceId) || sourceId <= 0 || !String(row.title || '').trim()) throw new Error('Invalid legacy task record');
+      sourceTaskIds.add(sourceId);
+      const agentIds = legacyIds(row.agent_ids, `task ${sourceId} agent IDs`);
+      const toolIds = legacyIds(row.tool_ids, `task ${sourceId} tool IDs`);
+      if (agentIds.some(id => !sourceAgentIds.has(id))) throw new Error(`Legacy task ${sourceId} references a missing agent`);
+      if (toolIds.some(id => !sourceToolIds.has(id))) throw new Error(`Legacy task ${sourceId} references a missing AI tool`);
+      sourceTaskAgents.set(sourceId, agentIds);
+      sourceTaskTools.set(sourceId, toolIds);
+    }
+
+    const taskMap = new Map<number, number>();
+    const projectMap = new Map<number, number | null>();
+    let nextTaskId = Number(this.db.exec('SELECT COALESCE(MAX(id), 0) + 1 FROM tasks')[0].values[0][0]);
+    for (const row of source.agent_tasks) {
+      const sourceId = Number(row.id);
+      const targetId = nextTaskId++;
+      const state = legacyTaskState(row.status);
+      const priority = String(row.priority || 'medium').toLowerCase();
+      if (!['low', 'medium', 'high'].includes(priority)) throw new Error(`Unsupported legacy task priority: ${priority}`);
+      const divisionId = row.division_id === null || row.division_id === undefined ? null : Number(row.division_id);
+      if (divisionId !== null && !insertedDivisions.has(divisionId)) throw new Error(`Legacy task ${sourceId} references a missing division`);
+      this.db.run(
+        `INSERT INTO tasks(id, title, description, due_at, priority, status, estimated_minutes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        [targetId, String(row.title), row.description ?? null, row.due_at ?? null, priority, state.execution, row.created_at ?? null, row.updated_at ?? null],
+      );
+      taskMap.set(sourceId, targetId);
+      this.db.run(
+        'INSERT INTO agent_schema_compatibility_id_map(entity, source_id, target_id) VALUES (?, ?, ?)',
+        ['agent_tasks', sourceId, targetId],
+      );
+
+      let projectId: number | null = null;
+      const projectName = String(row.project || '').trim();
+      if (projectName && divisionId !== null) {
+        const found = this.rows(
+          '_migration',
+          'SELECT id FROM ai_projects WHERE name = ? AND division_id = ?',
+          [projectName, divisionId],
+        ) as Array<{ id: number }>;
+        if (found.length) projectId = Number(found[0].id);
+        else {
+          this.db.run(
+            'INSERT INTO ai_projects(name, division_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+            [projectName, divisionId, 'active', row.created_at ?? null, row.updated_at ?? null],
+          );
+          projectId = Number(this.db.exec('SELECT last_insert_rowid()')[0].values[0][0]);
+        }
+      }
+      projectMap.set(sourceId, projectId);
+
+      const assignmentIds: number[] = [];
+      for (const agentId of sourceTaskAgents.get(sourceId) || []) {
+        this.db.run(
+          `INSERT INTO agent_tasks(agent_id, task_id, status, assigned_at, completed_at, responsibility)
+           VALUES (?, ?, ?, ?, ?, '')`,
+          [
+            agentId, targetId, state.assignment, row.created_at ?? null,
+            state.assignment === 'completed' ? row.completed_at ?? null : null,
+          ],
+        );
+        const assignmentId = Number(this.db.exec('SELECT last_insert_rowid()')[0].values[0][0]);
+        this.db.run(
+          'INSERT OR IGNORE INTO task_agents(agent_id, task_id, created_at) VALUES (?, ?, ?)',
+          [agentId, targetId, row.created_at ?? null],
+        );
+        assignmentIds.push(assignmentId);
+      }
+      for (const toolId of sourceTaskTools.get(sourceId) || []) {
+        this.db.run('INSERT INTO task_tools(task_id, tool_id) VALUES (?, ?)', [targetId, toolId]);
+      }
+
+      const actualOutput = String(row.output_result || '');
+      const submitted = state.submitted && actualOutput.trim().length > 0 && assignmentIds.length > 0;
+      const submittedAt = submitted ? String(row.updated_at || row.created_at || '') : null;
+      this.db.run(
+        `INSERT INTO task_workflows(
+          task_id, project_id, division_id, modality, execution_status, review_status,
+          input_reference, expected_output, notes, actual_output, started_at, completed_at,
+          submitted_at, submitted_by_assignment_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          targetId, projectId, divisionId, row.modality ?? 'text', state.execution,
+          submitted ? 'submitted' : 'not_submitted', row.input_notes ?? null, row.handoff_instructions ?? null,
+          row.review_notes ?? null, row.output_result ?? null, row.started_at ?? null, row.completed_at ?? null,
+          submittedAt, submitted ? assignmentIds[0] : null, row.created_at ?? null, row.updated_at ?? null,
+        ],
+      );
+      if (submitted) {
+        this.db.run(
+          `INSERT INTO task_submissions(task_id, assignment_id, revision_number, actual_output, notes, submitted_at)
+           VALUES (?, ?, 1, ?, ?, ?)`,
+          [targetId, assignmentIds[0], actualOutput, row.review_notes ?? null, submittedAt],
+        );
+      }
+    }
+
+    for (const row of source.agent_activity) {
+      const sourceId = Number(row.id);
+      const agentId = row.agent_id === null || row.agent_id === undefined ? null : Number(row.agent_id);
+      const sourceTaskId = row.task_id === null || row.task_id === undefined ? null : Number(row.task_id);
+      const targetTaskId = sourceTaskId === null ? null : taskMap.get(sourceTaskId);
+      if (agentId !== null && !sourceAgentIds.has(agentId)) throw new Error(`Legacy activity ${sourceId} references a missing agent`);
+      if (sourceTaskId !== null && targetTaskId === undefined) throw new Error(`Legacy activity ${sourceId} references a missing task`);
+      const divisionId = row.division_id === null || row.division_id === undefined ? null : Number(row.division_id);
+      if (divisionId !== null && !insertedDivisions.has(divisionId)) throw new Error(`Legacy activity ${sourceId} references a missing division`);
+      if (agentId !== null) {
+        const projectId = sourceTaskId === null ? null : projectMap.get(sourceTaskId) ?? null;
+        this.db.run(
+          `INSERT INTO agent_activity(id, agent_id, activity_type, description, task_id, project_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [sourceId, agentId, String(row.event_type), String(row.description), targetTaskId ?? null, projectId, row.created_at ?? null],
+        );
+        this.addCompatibilityId('agent_activity', sourceId, sourceId);
+      } else {
+        this.addCompatibilityId('agent_activity', sourceId, null, 'Source event has no agent; retained in archive and task timeline');
+      }
+      if (targetTaskId !== null && targetTaskId !== undefined) {
+        this.db.run(
+          `INSERT INTO task_activity(task_id, event_type, actor_type, actor_id, description, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [targetTaskId, String(row.event_type), agentId === null ? 'system' : 'agent', agentId, String(row.description), row.created_at ?? null],
+        );
+      }
+    }
+
+    const runningSessionAgents = new Set<number>();
+    for (const row of source.work_sessions) {
+      const sourceId = Number(row.id);
+      const agentId = row.agent_id === null || row.agent_id === undefined ? null : Number(row.agent_id);
+      const sourceTaskId = row.task_id === null || row.task_id === undefined ? null : Number(row.task_id);
+      const targetTaskId = sourceTaskId === null ? null : taskMap.get(sourceTaskId);
+      if (agentId !== null && !sourceAgentIds.has(agentId)) throw new Error(`Legacy work session ${sourceId} references a missing agent`);
+      if (sourceTaskId !== null && targetTaskId === undefined) throw new Error(`Legacy work session ${sourceId} references a missing task`);
+      const status = String(row.status || '').toLowerCase();
+      const canMap = agentId !== null && ['running', 'completed', 'cancelled'].includes(status) &&
+        !(status === 'running' && runningSessionAgents.has(agentId));
+      if (canMap && agentId !== null) {
+        if (status === 'running') runningSessionAgents.add(agentId);
+        this.db.run(
+          `INSERT INTO work_sessions(id, agent_id, task_id, started_at, ended_at, status, summary, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            sourceId, agentId, targetTaskId ?? null, row.started_at,
+            row.ended_at ?? null, status, row.summary ?? row.result ?? row.notes ?? null,
+            row.created_at ?? null, row.updated_at ?? null,
+          ],
+        );
+        this.addCompatibilityId('work_sessions', sourceId, sourceId);
+      } else {
+        const reason = agentId === null
+          ? 'Source session has no agent'
+          : status === 'paused'
+            ? 'Paused-session state is preserved in the source archive but is not representable in the local session model'
+            : status === 'running'
+              ? 'Multiple running sessions for one agent are not representable in the local session model'
+              : `Unsupported legacy session status: ${status || '(empty)'}`;
+        this.addCompatibilityId('work_sessions', sourceId, null, reason);
+      }
+    }
+
+    for (const sourceId of sourceTaskIds) {
+      if (!taskMap.has(sourceId)) throw new Error(`Legacy task ${sourceId} was not mapped`);
+    }
+
+    for (const table of Object.keys(requiredColumns)) {
+      const archivedCount = Number(this.db.exec(`SELECT COUNT(*) FROM compat_source_${table}`)[0].values[0][0]);
+      if (archivedCount !== source[table].length) throw new Error(`Legacy ${table} archive verification failed`);
+    }
+    this.db.run(canonicalAgentSchema);
+  }
+
+  private addCompatibilityId(entity: string, sourceId: number, targetId: number | null, note?: string): void {
+    this.db.run(
+      `INSERT INTO agent_schema_compatibility_id_map(entity, source_id, target_id, preservation_note)
+       VALUES (?, ?, ?, ?)`,
+      [entity, sourceId, targetId, note ?? null],
+    );
   }
 
   saveAgent(id: number | undefined, input: Record<string, unknown>, toolIds: number[], projectIds: number[]): unknown {

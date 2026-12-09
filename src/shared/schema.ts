@@ -215,6 +215,9 @@ export const migrations: Array<[number, string, string]> = [
       ('YELLOW — Creative Projects and Content', '#eab308', 'Creative projects and content work.'),
       ('GREEN — One For Grind, Organisation and Growth', '#22c55e', 'Organisation and growth.');
   `],
+  [7, 'agent_schema_compatibility', `
+    SELECT 1;
+  `],
   [6, 'task_delegation_and_director_review', `
     ALTER TABLE agent_tasks
       ADD COLUMN responsibility TEXT NOT NULL DEFAULT '';

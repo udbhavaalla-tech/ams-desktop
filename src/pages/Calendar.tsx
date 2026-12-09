@@ -52,12 +52,15 @@ interface StudySession {
   title?: string;
   topic?: string;
   subject_id?: number | string | null;
+  started_at?: string;
+  ended_at?: string;
   start_at?: string;
   end_at?: string;
   date?: string;
   start_time?: string;
   end_time?: string;
   duration_minutes?: number;
+  elapsed_seconds?: number;
   notes?: string;
 }
 
@@ -209,10 +212,11 @@ export default function Calendar(): JSX.Element {
 
     // 3. Study Sessions (prefixed with 📚)
     studySessions.forEach((s: StudySession) => {
-      const dateStr = s.start_at || s.date;
+      const dateStr = s.started_at || s.start_at || s.date;
       if (!dateStr) return;
       let parsedStart = parseDateSafe(dateStr);
       if (!parsedStart) return;
+      const parsedEnd = parseDateSafe(s.ended_at || s.end_at);
 
       if (s.start_time && !dateStr.includes('T') && !dateStr.includes(':')) {
         const timeParts = s.start_time.split(':');
@@ -226,10 +230,13 @@ export default function Calendar(): JSX.Element {
       const title = s.title || s.topic || (subject ? `${subject.name} Study` : 'Study Session');
 
       let timeLabel = 'Study';
-      if (s.start_time && s.end_time) {
+      if (parsedEnd) {
+        timeLabel = `${format(parsedStart, 'HH:mm')} - ${format(parsedEnd, 'HH:mm')}`;
+      } else if (s.start_time && s.end_time) {
         timeLabel = `${s.start_time} - ${s.end_time}`;
-      } else if (s.duration_minutes) {
-        timeLabel = `${s.duration_minutes}m session`;
+      } else if (s.elapsed_seconds || s.duration_minutes) {
+        const seconds = Number(s.elapsed_seconds) || (Number(s.duration_minutes) || 0) * 60;
+        timeLabel = `${Math.max(1, Math.round(seconds / 60))}m session`;
       } else {
         timeLabel = format(parsedStart, 'HH:mm');
       }
@@ -240,6 +247,7 @@ export default function Calendar(): JSX.Element {
         title,
         displayTitle: `📚 ${title}`,
         date: parsedStart,
+        endDate: parsedEnd || undefined,
         allDay: false,
         timeLabel,
         type: 'study',
