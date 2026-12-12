@@ -1,0 +1,23 @@
+name: AMS quality
+
+on:
+  push:
+    branches: ["master", "udbhavaalla-tech-ams-implementation"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm.cmd ci
+      - run: npm.cmd run lint
+      - run: npm.cmd test
+      - run: npm.cmd run build:renderer
