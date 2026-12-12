@@ -44,6 +44,114 @@ export function elapsedSeconds(startedAt: number, now = Date.now(), pausedSecond
   return Math.max(0, pausedSeconds + Math.floor((now - startedAt) / 1000));
 }
 
+export interface PrioritizableTask {
+  status?: string | null;
+  priority?: string | null;
+  due_at?: string | null;
+}
+
+/** Transparent score used only to order open tasks; it never changes a saved priority. */
+export function taskPriorityScore(task: PrioritizableTask, now = new Date()): number {
+  if (task.status === 'completed') return Number.NEGATIVE_INFINITY;
+  const priorityScore = task.priority === 'high' ? 30 : task.priority === 'medium' ? 20 : 10;
+  if (!task.due_at) return priorityScore;
+  const due = new Date(task.due_at);
+  if (isNaN(due.getTime())) return priorityScore;
+  const daysUntilDue = Math.ceil((due.getTime() - now.getTime()) / 86_400_000);
+  const dueScore = daysUntilDue < 0 ? 100 + Math.min(30, Math.abs(daysUntilDue))
+    : daysUntilDue <= 1 ? 80
+    : daysUntilDue <= 3 ? 60
+    : daysUntilDue <= 7 ? 40
+    : Math.max(0, 30 - Math.floor(daysUntilDue / 7));
+  return priorityScore + dueScore + (task.status === 'in_progress' ? 4 : 0);
+}
+
+export function orderTasksByPriority<T extends PrioritizableTask>(tasks: T[], now = new Date()): T[] {
+  return [...tasks].sort((a, b) => taskPriorityScore(b, now) - taskPriorityScore(a, now));
+}
+
+export function executionMetrics(
+  tasks: Array<{ id?: number | string; title?: string; status: string; completed_at?: string | null; estimated_minutes?: number | null; actual_minutes?: number | null }>,
+  sessions: Array<{ status?: string; started_at: string; subject_id?: number | string | null; duration_minutes?: number | null; elapsed_seconds?: number | null; task_id?: number | string | null }>,
+  now = new Date(),
+) {
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const tomorrow = new Date(todayStart); tomorrow.setDate(tomorrow.getDate() + 1);
+  const weekStart = new Date(todayStart); weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+  const weekEnd = new Date(weekStart); weekEnd.setDate(weekEnd.getDate() + 7);
+  const completedSessions = sessions.filter(session => !session.status || session.status === 'completed');
+  const inRange = (value: string | null | undefined, start: Date, end: Date) => {
+    if (!value) return false;
+    const date = new Date(value);
+    return !isNaN(date.getTime()) && date >= start && date < end;
+  };
+  const sessionSeconds = (session: typeof sessions[number]) => Math.max(0, Number(session.elapsed_seconds) || (Number(session.duration_minutes) || 0) * 60);
+  const sessionsToday = completedSessions.filter(s => inRange(s.started_at, todayStart, tomorrow));
+  const sessionsThisWeek = completedSessions.filter(s => inRange(s.started_at, weekStart, weekEnd));
+  const secondsToday = sessionsToday.reduce((sum, session) => sum + sessionSeconds(session), 0);
+  const secondsThisWeek = sessionsThisWeek.reduce((sum, session) => sum + sessionSeconds(session), 0);
+  const studyDays = new Set(sessionsThisWeek.map(session => new Date(session.started_at).toDateString())).size;
+  return {
+    completedToday: tasks.filter(task => task.status === 'completed' && inRange(task.completed_at, todayStart, tomorrow)).length,
+    completedThisWeek: tasks.filter(task => task.status === 'completed' && inRange(task.completed_at, weekStart, weekEnd)).length,
+    studyMinutesToday: Math.round(secondsToday / 60),
+    studyMinutesThisWeek: Math.round(secondsThisWeek / 60),
+    studyDaysThisWeek: studyDays,
+    subjectMinutesThisWeek: [...sessionsThisWeek.reduce((map, session) => {
+      const key = session.subject_id == null ? 'Unassigned' : String(session.subject_id);
+      map.set(key, (map.get(key) || 0) + sessionSeconds(session));
+      return map;
+    }, new Map<string, number>())].map(([subject_id, seconds]) => ({ subject_id, minutes: Math.round(seconds / 60) })),
+    estimatedVsActual: tasks.filter((task) => Number(task.actual_minutes) > 0).map((task, index) => ({
+      taskId: task.id ?? index,
+      title: task.title || `Task ${index + 1}`,
+      estimatedMinutes: Math.max(0, Number(task.estimated_minutes) || 0),
+      actualMinutes: Math.max(0, Number(task.actual_minutes) || 0),
+    })),
+  };
+}
+
+export function timetableExecutionMetrics(
+  timetable: Array<{ id?: number | string; day_of_week: number | string; start_time: string; end_time: string; recurrence?: string | null; active?: number | boolean; task_id?: number | string | null; subject_id?: number | string | null }>,
+  sessions: Array<{ id?: number | string; status?: string; started_at: string; elapsed_seconds?: number | null; duration_minutes?: number | null; task_id?: number | string | null; subject_id?: number | string | null }>,
+  now = new Date(),
+) {
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const completedSessions = sessions.filter((session) => !session.status || session.status === 'completed');
+  const usedSessionIds = new Set<string>();
+  let plannedCount = 0;
+  let completedCount = 0;
+  let plannedMinutes = 0;
+  let actualMinutes = 0;
+
+  for (let offset = 0; offset < 7; offset += 1) {
+    const date = new Date(monday); date.setDate(monday.getDate() + offset);
+    const dayOfWeek = date.getDay();
+    const entries = timetable.filter((entry) => (entry.active === undefined || Boolean(entry.active)) &&
+      (entry.recurrence === 'daily' || Number(entry.day_of_week) === dayOfWeek));
+    for (const entry of entries) {
+      plannedCount += 1;
+      const duration = Math.max(0, timeToMinutes(entry.end_time) - timeToMinutes(entry.start_time));
+      plannedMinutes += duration;
+      const match = completedSessions.find((session) => {
+        if (session.id != null && usedSessionIds.has(String(session.id))) return false;
+        const start = new Date(session.started_at);
+        if (isNaN(start.getTime()) || start.getFullYear() !== date.getFullYear() || start.getMonth() !== date.getMonth() || start.getDate() !== date.getDate()) return false;
+        if (entry.task_id != null) return String(session.task_id) === String(entry.task_id);
+        if (entry.subject_id != null) return String(session.subject_id) === String(entry.subject_id);
+        return false;
+      });
+      if (match) {
+        completedCount += 1;
+        if (match.id != null) usedSessionIds.add(String(match.id));
+        actualMinutes += Number(match.elapsed_seconds) > 0 ? Number(match.elapsed_seconds) / 60 : Math.max(0, Number(match.duration_minutes) || 0);
+      }
+    }
+  }
+  return { plannedCount, completedThisWeek: completedCount, completionRate: plannedCount ? Math.round(completedCount / plannedCount * 100) : 0, plannedMinutes: Math.round(plannedMinutes), actualMinutes: Math.round(actualMinutes) };
+}
+
 export function calculateReminderOccurrences(
   startAt: string,
   recurrence: string,

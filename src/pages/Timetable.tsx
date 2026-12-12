@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useRows } from '../hooks/useRows';
 import { Empty, Loading, PageHeading, ErrorBanner, SegmentedControl, Stat } from '../components/ui';
 import { Crud, type Field } from '../components/Crud';
@@ -24,6 +25,7 @@ interface TimetableSession {
   id: number | string;
   title: string;
   subject_id?: number | string | null;
+  task_id?: number | string | null;
   day_of_week: number | string;
   start_time: string;
   end_time: string;
@@ -50,6 +52,10 @@ interface Subject {
   color?: string;
 }
 
+interface Task { id: number | string; title: string; subject_id?: number | string | null; status?: string; }
+
+interface Task { id: number | string; title: string; subject_id?: number | string | null; status?: string; }
+
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function calculateHours(startTime: string, endTime: string): number {
@@ -62,6 +68,7 @@ function calculateHours(startTime: string, endTime: string): number {
 }
 
 export default function Timetable(): JSX.Element {
+  const navigate = useNavigate();
   const [managerTab, setManagerTab] = useState<'sessions' | 'availability'>('sessions');
   const [showManager, setShowManager] = useState<boolean>(true);
 
@@ -83,6 +90,7 @@ export default function Timetable(): JSX.Element {
   const {
     rows: subjects = [],
   } = useRows('subjects');
+  const { rows: tasks = [] } = useRows<Task>('tasks', 'due_at ASC');
 
   // Map subjects for quick lookup
   const subjectMap = useMemo(() => {
@@ -188,6 +196,10 @@ export default function Timetable(): JSX.Element {
         ],
       },
       {
+        name: 'task_id', label: 'Linked task', type: 'select',
+        options: [{ value: '', label: 'No linked task' }, ...tasks.filter((task) => task.status !== 'completed').map((task) => ({ value: task.id, label: task.title }))],
+      },
+      {
         name: 'day_of_week',
         label: 'Day of Week',
         type: 'select',
@@ -209,7 +221,7 @@ export default function Timetable(): JSX.Element {
       },
       { name: 'active', label: 'Active', type: 'checkbox' },
     ];
-  }, [subjects]);
+  }, [subjects, tasks]);
 
   // Availability CRUD fields
   const availabilityFields = useMemo<Field[]>(() => {
@@ -344,6 +356,7 @@ export default function Timetable(): JSX.Element {
                     ) : (
                       daySessions.map((session: TimetableSession) => {
                         const subject = session.subject_id ? subjectMap.get(session.subject_id) : undefined;
+                        const linkedTask = session.task_id ? tasks.find((task: Task) => String(task.id) === String(session.task_id)) : undefined;
                         const hasConflict = conflictingSessionIds.has(session.id);
                         const isInactive = session.active === 0 || session.active === false;
 
@@ -381,6 +394,8 @@ export default function Timetable(): JSX.Element {
                               </small>
                             )}
 
+                            {linkedTask && <small className="timetable-linked-task">Task: {linkedTask.title} · Planned {Math.round(calculateHours(session.start_time, session.end_time) * 60)} min</small>}
+
                             {subject && (
                               <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '2px' }}>
                                 <span
@@ -397,6 +412,8 @@ export default function Timetable(): JSX.Element {
                                 </small>
                               </div>
                             )}
+
+                            {session.task_id && <button type="button" className="task-inline-action" onClick={() => navigate(`/tasks?taskId=${session.task_id}`)}>Open linked task →</button>}
 
                             {session.recurrence && session.recurrence !== 'weekly' && (
                               <small style={{ color: '#7f8aa3', fontStyle: 'italic', fontSize: '8px' }}>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Route, Routes } from 'react-router-dom';
+import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import Dashboard from './pages/Dashboard';
 import Academics from './pages/Academics';
 import Calendar from './pages/Calendar';
@@ -13,20 +13,33 @@ import Settings from './pages/Settings';
 import AIAgentsCorner from './pages/AIAgentsCorner';
 
 const navigation = [
-  ['Dashboard', '/'],
-  ['Academics', '/academics'],
-  ['Calendar', '/calendar'],
-  ['Timetable', '/timetable'],
-  ['Tasks and Assignments', '/tasks'],
-  ['Reminders', '/reminders'],
-  ['Habit Tracker', '/habits'],
-  ['Study Sessions', '/study'],
-  ['Analytics', '/analytics'],
-  ['Settings', '/settings'],
-  ['AI Agents Corner', '/ai-agents'],
+  { group: 'Focus', links: [{ label: 'Today', path: '/', icon: 'T' }, { label: 'Study Sessions', path: '/study', icon: 'S' }] },
+  { group: 'Plan', links: [{ label: 'Calendar', path: '/calendar', icon: 'C' }, { label: 'Timetable', path: '/timetable', icon: 'W' }, { label: 'Tasks and Assignments', path: '/tasks', icon: 'A' }, { label: 'Reminders', path: '/reminders', icon: 'R' }] },
+  { group: 'Learn', links: [{ label: 'Academics', path: '/academics', icon: 'L' }, { label: 'Analytics', path: '/analytics', icon: 'P' }, { label: 'Habit Tracker', path: '/habits', icon: 'H' }] },
+  { group: 'Workspace', links: [{ label: 'AI Agents Corner', path: '/ai-agents', icon: 'AI' }, { label: 'Settings', path: '/settings', icon: '⚙' }] },
 ];
 
+const pageNames: Record<string, string> = {
+  '/': 'Today', '/academics': 'Academics', '/calendar': 'Calendar', '/timetable': 'Timetable',
+  '/tasks': 'Tasks and Assignments', '/reminders': 'Reminders', '/habits': 'Habit Tracker',
+  '/study': 'Study Sessions', '/analytics': 'Analytics', '/settings': 'Settings', '/ai-agents': 'AI Agents Corner',
+};
+
 function Layout() {
+  const location = useLocation();
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('ams-theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('ams-theme', theme); } catch { /* Keep the in-memory preference for this session. */ }
+  }, [theme]);
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -37,33 +50,50 @@ function Layout() {
             <span>Academic Manager</span>
           </div>
         </div>
-        <nav>
-          {navigation.map(([label, path]) => (
-            <NavLink
-              key={path}
-              to={path}
-              end={path === '/'}
-              className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
-            >
-              {label}
-            </NavLink>
+        <nav aria-label="Main navigation">
+          {navigation.map(({ group, links }) => (
+            <div className="nav-group" key={group}>
+              <span className="nav-group-label">{group}</span>
+              {links.map(({ label, path, icon }) => (
+                <NavLink
+                  key={path}
+                  to={path}
+                  end={path === '/'}
+                  title={label}
+                  aria-label={label}
+                  className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+                >
+                  <span className="nav-icon" aria-hidden="true">{icon}</span>
+                  <span className="nav-label">{label}</span>
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="sidebar-status">
-          <span className="status-dot"></span>
-          Local database
+          <span className="status-dot"></span>Local database
         </div>
       </aside>
       <main className="main">
         <header className="topbar">
-          <div className="breadcrumb">AMS / Workspace</div>
+          <div className="breadcrumb">AMS <span aria-hidden="true">/</span> {pageNames[location.pathname] || 'Workspace'}</div>
           <div className="top-actions">
+            <span className="top-date">{new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}</span>
+            <button
+              className="ghost"
+              title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+              onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+            >
+              {theme === 'light' ? 'Dark theme' : 'Light theme'}
+            </button>
             <button
               className="icon-button"
-              title="Notifications"
+              title="Send a test notification"
+              aria-label="Send a test notification"
               onClick={() => void window.ams.notify('AMS Desktop', 'Notifications are active.')}
             >
-              ●
+              •
             </button>
           </div>
         </header>

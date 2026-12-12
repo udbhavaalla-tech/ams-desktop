@@ -9,13 +9,18 @@ let database: AmsDatabase;
 let startupError = '';
 let reminderTimer: NodeJS.Timeout | null = null;
 
+// Isolated profile override for local QA; the normal app always uses Electron's default userData path.
+if (!app.isPackaged && process.env.AMS_TEST_PROFILE) {
+  app.setPath('userData', path.resolve(process.env.AMS_TEST_PROFILE));
+}
+
 async function createWindow(): Promise<void> {
   win = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 1020,
-    minHeight: 700,
-    backgroundColor: '#0b1020',
+    minWidth: 760,
+    minHeight: 600,
+    backgroundColor: '#f8fafc',
     titleBarStyle: 'hiddenInset',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

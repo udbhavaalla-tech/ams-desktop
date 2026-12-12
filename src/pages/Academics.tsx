@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useRows } from '../hooks/useRows';
 import { PageHeading, Empty, Loading, ErrorBanner } from '../components/ui';
 import { Crud, type Field } from '../components/Crud';
@@ -80,7 +81,10 @@ function getTopicVisualStatus(topic: Topic): { label: string; color: string; bg:
 }
 
 export default function Academics(): JSX.Element {
-  const [activeTab, setActiveTab] = useState<AcademicTab>('programmes');
+  const [searchParams] = useSearchParams();
+  const linkedTopicId = searchParams.get('topicId');
+  const linkedSubjectId = searchParams.get('subjectId');
+  const [activeTab, setActiveTab] = useState<AcademicTab>(linkedTopicId ? 'topics' : linkedSubjectId ? 'subjects' : 'programmes');
 
   // Load all academic entities using useRows
   const { rows: programmes = [], loading: progLoading, error: progError } = useRows<Programme>('programmes');
@@ -88,6 +92,11 @@ export default function Academics(): JSX.Element {
   const { rows: subjects = [], loading: subjLoading, error: subjError } = useRows<Subject>('subjects');
   const { rows: units = [], loading: unitsLoading, error: unitsError } = useRows<Unit>('units');
   const { rows: topics = [], loading: topicsLoading, error: topicsError } = useRows<Topic>('topics');
+
+  useEffect(() => {
+    const targetId = linkedTopicId ? `topic-${linkedTopicId}` : linkedSubjectId ? `subject-${linkedSubjectId}` : null;
+    if (targetId) document.getElementById(targetId)?.scrollIntoView({ block: 'center' });
+  }, [linkedTopicId, linkedSubjectId, topics, subjects]);
 
   // Quick lookup maps
   const programmesMap = useMemo(() => {
@@ -532,11 +541,12 @@ export default function Academics(): JSX.Element {
                   return (
                     <div
                       key={subj.id}
+                      id={`subject-${subj.id}`}
                       style={{
                         padding: '8px 12px',
                         borderRadius: '6px',
                         background: '#101626',
-                        border: '1px solid rgba(255, 255, 255, 0.05)',
+                        border: String(subj.id) === linkedSubjectId ? '1px solid var(--color-accent)' : '1px solid rgba(255, 255, 255, 0.05)',
                         fontSize: '0.82rem',
                         display: 'flex',
                         flexDirection: 'column',
@@ -735,6 +745,7 @@ export default function Academics(): JSX.Element {
                   return (
                     <div
                       key={topic.id}
+                      id={`topic-${topic.id}`}
                       style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -742,7 +753,7 @@ export default function Academics(): JSX.Element {
                         padding: '10px 14px',
                         borderRadius: '8px',
                         background: '#101626',
-                        border: '1px solid rgba(255, 255, 255, 0.05)',
+                        border: String(topic.id) === linkedTopicId ? '1px solid var(--color-accent)' : '1px solid rgba(255, 255, 255, 0.05)',
                       }}
                     >
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
