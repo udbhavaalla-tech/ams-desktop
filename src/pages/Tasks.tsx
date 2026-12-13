@@ -542,7 +542,9 @@ export default function Tasks() {
       <PageHeading
         title="Tasks"
         description="Organize, track, and prioritize your academic assignments and coursework."
-      />
+      >
+        <button className="ghost" onClick={() => navigate('/delegation')}>Delegation &amp; Review</button>
+      </PageHeading>
 
       {tasksError && <ErrorBanner message={tasksError} />}
 

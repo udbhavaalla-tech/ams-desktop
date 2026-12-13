@@ -12,8 +12,11 @@ import {
   taskPriorityScore,
   orderTasksByPriority,
   executionMetrics,
+  findTimetableConflict,
+  isTaskOverdue,
+  taskPriorityRank,
 } from '../src/shared/business';
-import { migrations } from '../src/shared/schema';
+import { migrations, initialAcademicProfilePreset } from '../src/shared/schema';
 
 describe('business rules', () => {
   it('detects timetable overlaps only on the same day', () => {
@@ -25,6 +28,28 @@ describe('business rules', () => {
       { day: '1', start: '09:00', end: '10:30' },
       [{ day: '2', start: '09:30', end: '10:00' }],
     )).toBe(false);
+  });
+
+  it('rejects duplicate and overlapping timetable sessions', () => {
+    const existing = [
+      { id: 1, title: 'Math', day_of_week: 1, start_time: '09:00', end_time: '10:00', active: 1 },
+    ];
+    expect(findTimetableConflict(
+      { title: 'Math', day: '1', start: '09:30', end: '10:30', active: 1 },
+      existing,
+    )).toContain('overlaps');
+    expect(findTimetableConflict(
+      { title: 'math', day: '1', start: '09:00', end: '10:00', active: 1 },
+      existing,
+    )).toBe('Duplicate timetable session');
+  });
+
+  it('calculates overdue tasks and stable priority ranks', () => {
+    const now = new Date('2026-11-22T12:00:00Z');
+    expect(isTaskOverdue('pending', '2026-11-21T12:00:00Z', now)).toBe(true);
+    expect(isTaskOverdue('completed', '2026-11-21T12:00:00Z', now)).toBe(false);
+    expect(taskPriorityRank('high')).toBeGreaterThan(taskPriorityRank('medium'));
+    expect(taskPriorityRank('medium')).toBeGreaterThan(taskPriorityRank('low'));
   });
 
   it('calculates syllabus completion from topic records', () => {
@@ -98,17 +123,20 @@ describe('business rules', () => {
 
   it('builds analytics exclusively from supplied records', () => {
     const result = analyticsFromRecords({
-      studySessions: [{ duration_minutes: 45, subject_id: 1, started_at: '2026-11-22T08:00:00Z' }],
+      studySessions: [
+        { duration_minutes: 45, subject_id: 1, started_at: '2026-11-22T08:00:00Z' },
+        { duration_minutes: 26, elapsed_seconds: 1530, subject_id: 2, started_at: '2026-11-22T09:00:00Z' },
+      ],
       tasks: [{ status: 'completed', priority: 'high' }, { status: 'pending', priority: 'low' }],
       habits: [{ id: 1 }],
       habitEntries: [{ completed: 1 }, { completed: 0 }],
     });
     expect(result).toEqual({
-      totalStudyMinutes: 45,
+      totalStudyMinutes: 70.5,
       completedTasks: 1,
       openTasks: 1,
       habitCompletionRate: 50,
-      subjectMinutes: [{ name: '1', minutes: 45 }],
+      subjectMinutes: [{ name: '1', minutes: 45 }, { name: '2', minutes: 25.5 }],
     });
   });
 });
@@ -188,6 +216,23 @@ describe('SQLite migrations and repositories', () => {
       expect(db.exec(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '${table}'`)[0].values[0][0]).toBe(1);
     }
     expect(db.exec("SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name IN ('unit_id','topic_id','inbox','completed_at','output_reference')")[0].values[0][0]).toBe(5);
+    expect(db.exec("SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name IN ('subject_id','due_at','estimated_minutes')")[0].values[0][0]).toBe(3);
+    expect(db.exec("SELECT COUNT(*) FROM pragma_table_info('task_workflows') WHERE name IN ('execution_status','review_status','completed_at','actual_output')")[0].values[0][0]).toBe(4);
+    db.close();
+  });
+
+  it('seeds the predefined academic profile without fabricated completion records', async () => {
+    const SQL = await initSqlJs({
+      locateFile: file => path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', file),
+    });
+    const db = new SQL.Database();
+    db.run('PRAGMA foreign_keys = ON');
+    for (const [, , sql] of migrations) db.run(sql);
+    db.run(initialAcademicProfilePreset);
+    expect(db.exec('SELECT COUNT(*) FROM programmes')[0].values[0][0]).toBe(2);
+    expect(db.exec('SELECT COUNT(*) FROM subjects')[0].values[0][0]).toBe(9);
+    expect(db.exec('SELECT COUNT(*) FROM topics')[0].values[0][0]).toBe(57);
+    expect(db.exec('SELECT COUNT(*) FROM topics WHERE completed = 1')[0].values[0][0]).toBe(0);
     db.close();
   });
 });

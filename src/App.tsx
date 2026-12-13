@@ -11,18 +11,19 @@ import StudySessions from './pages/StudySessions';
 import Analytics from './pages/Analytics';
 import Settings from './pages/Settings';
 import AIAgentsCorner from './pages/AIAgentsCorner';
+import TaskDelegation from './pages/TaskDelegation';
 
 const navigation = [
   { group: 'Focus', links: [{ label: 'Today', path: '/', icon: 'T' }, { label: 'Study Sessions', path: '/study', icon: 'S' }] },
   { group: 'Plan', links: [{ label: 'Calendar', path: '/calendar', icon: 'C' }, { label: 'Timetable', path: '/timetable', icon: 'W' }, { label: 'Tasks and Assignments', path: '/tasks', icon: 'A' }, { label: 'Reminders', path: '/reminders', icon: 'R' }] },
   { group: 'Learn', links: [{ label: 'Academics', path: '/academics', icon: 'L' }, { label: 'Analytics', path: '/analytics', icon: 'P' }, { label: 'Habit Tracker', path: '/habits', icon: 'H' }] },
-  { group: 'Workspace', links: [{ label: 'AI Agents Corner', path: '/ai-agents', icon: 'AI' }, { label: 'Settings', path: '/settings', icon: '⚙' }] },
+  { group: 'Workspace', links: [{ label: 'AI Agents Corner', path: '/ai-agents', icon: 'AI' }, { label: 'Delegation & Review', path: '/delegation', icon: 'D' }, { label: 'Settings', path: '/settings', icon: '⚙' }] },
 ];
 
 const pageNames: Record<string, string> = {
   '/': 'Today', '/academics': 'Academics', '/calendar': 'Calendar', '/timetable': 'Timetable',
   '/tasks': 'Tasks and Assignments', '/reminders': 'Reminders', '/habits': 'Habit Tracker',
-  '/study': 'Study Sessions', '/analytics': 'Analytics', '/settings': 'Settings', '/ai-agents': 'AI Agents Corner',
+  '/study': 'Study Sessions', '/analytics': 'Analytics', '/settings': 'Settings', '/ai-agents': 'AI Agents Corner', '/delegation': 'Delegation & Review',
 };
 
 function Layout() {
@@ -110,6 +111,7 @@ function Layout() {
             <Route path="/analytics" element={<Analytics />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="/ai-agents" element={<AIAgentsCorner />} />
+            <Route path="/delegation" element={<TaskDelegation />} />
           </Routes>
         </div>
       </main>

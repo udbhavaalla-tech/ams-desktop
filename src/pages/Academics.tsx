@@ -47,6 +47,7 @@ interface Topic {
   id: string | number;
   unit_id: string | number;
   title: string;
+  name?: string;
   completed?: number | boolean;
   notes?: string;
   order_index?: number;
@@ -209,8 +210,8 @@ export default function Academics(): JSX.Element {
           value: subj.id,
         })),
       },
-      { name: 'title', label: 'Unit Title', type: 'text', required: true, placeholder: 'e.g. Trees and Graphs' },
-      { name: 'unit_number', label: 'Unit Number / Order', type: 'number', placeholder: 'e.g. 1' },
+      { name: 'name', label: 'Unit Name', type: 'text', required: true, placeholder: 'e.g. Trees and Graphs' },
+      { name: 'order_index', label: 'Unit Number / Order', type: 'number', placeholder: 'e.g. 1' },
       { name: 'description', label: 'Description', type: 'textarea', placeholder: 'Topics covered in this unit...' },
     ],
     [subjects]
@@ -234,7 +235,7 @@ export default function Academics(): JSX.Element {
           };
         }),
       },
-      { name: 'title', label: 'Topic Title', type: 'text', required: true, placeholder: 'e.g. Binary Search Trees' },
+      { name: 'name', label: 'Topic Name', type: 'text', required: true, placeholder: 'e.g. Binary Search Trees' },
       {
         name: 'completed',
         label: 'Status',
@@ -757,7 +758,7 @@ export default function Academics(): JSX.Element {
                       }}
                     >
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                        <span style={{ fontWeight: 500, color: '#f3f4f6', fontSize: '0.9rem' }}>{topic.title}</span>
+                        <span style={{ fontWeight: 500, color: '#f3f4f6', fontSize: '0.9rem' }}>{topic.name || topic.title}</span>
                         <span style={{ fontSize: '0.76rem', color: '#7f8aa3' }}>
                           Unit: {unit?.title || unit?.name || 'Unknown Unit'}{' '}
                           {subj ? `• ${subj.name}${subj.code ? ` (${subj.code})` : ''}` : ''}

@@ -17,6 +17,67 @@ export function detectOverlap(
   return existing.some(item => item.day === candidate.day && rangesOverlap(candidate, item));
 }
 
+export function findTimetableConflict(
+  candidate: { id?: number; title: string; day: string; start: string; end: string; active: number | boolean },
+  existing: Array<{ id: number; title: string; day_of_week: number | string; start_time: string; end_time: string; active: number | boolean }>,
+): string | null {
+  if (Number(candidate.active) !== 1 && candidate.active !== true) return null;
+  for (const item of existing) {
+    if (candidate.id !== undefined && Number(item.id) === Number(candidate.id)) continue;
+    if (Number(item.active) !== 1 && item.active !== true) continue;
+    if (String(item.day_of_week) !== candidate.day) continue;
+    if (item.title.trim().toLowerCase() === candidate.title.trim().toLowerCase() &&
+      item.start_time === candidate.start &&
+      item.end_time === candidate.end) {
+      return 'Duplicate timetable session';
+    }
+    if (rangesOverlap(
+      { start: candidate.start, end: candidate.end },
+      { start: item.start_time, end: item.end_time },
+    )) {
+      return `Timetable session overlaps "${item.title}"`;
+    }
+  }
+  return null;
+}
+
+export function isTaskOverdue(status: string | undefined, dueAt: string | null | undefined, now = new Date()): boolean {
+  if (!dueAt || status === 'completed') return false;
+  const due = new Date(dueAt);
+  return !isNaN(due.getTime()) && due.getTime() < now.getTime();
+}
+
+export function taskPriorityRank(priority: string | undefined): number {
+  if (priority === 'high') return 3;
+  if (priority === 'medium') return 2;
+  if (priority === 'low') return 1;
+  return 0;
+}
+
+export interface PrioritizedTask {
+  status?: string;
+  priority?: string;
+  due_at?: string | null;
+}
+
+export function taskPriorityScore(task: PrioritizedTask, now = new Date()): number {
+  if (task.status === 'completed') return Number.NEGATIVE_INFINITY;
+  const dueAt = task.due_at ? new Date(task.due_at).getTime() : Number.NaN;
+  const priority = taskPriorityRank(task.priority);
+  if (!Number.isFinite(dueAt)) return priority;
+  const deltaSeconds = (dueAt - now.getTime()) / 1000;
+  return deltaSeconds < 0
+    ? 2_000_000_000 + Math.min(-deltaSeconds, 999_999_999) + priority
+    : 1_000_000_000 - Math.min(deltaSeconds, 999_999_999) + priority;
+}
+
+export function orderTasksByPriority<T extends PrioritizedTask>(tasks: T[], now = new Date()): T[] {
+  return tasks
+    .map((task, index) => ({ task, index, score: taskPriorityScore(task, now) }))
+    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .map(({ task }) => task);
+}
+
 export function calculateSyllabusCompletion(topics: Array<{ completed: number }>): number {
   if (!topics.length) return 0;
   return Math.round((topics.filter(topic => topic.completed === 1).length / topics.length) * 100);
@@ -42,32 +103,6 @@ export function formatDate(date: Date): string {
 
 export function elapsedSeconds(startedAt: number, now = Date.now(), pausedSeconds = 0): number {
   return Math.max(0, pausedSeconds + Math.floor((now - startedAt) / 1000));
-}
-
-export interface PrioritizableTask {
-  status?: string | null;
-  priority?: string | null;
-  due_at?: string | null;
-}
-
-/** Transparent score used only to order open tasks; it never changes a saved priority. */
-export function taskPriorityScore(task: PrioritizableTask, now = new Date()): number {
-  if (task.status === 'completed') return Number.NEGATIVE_INFINITY;
-  const priorityScore = task.priority === 'high' ? 30 : task.priority === 'medium' ? 20 : 10;
-  if (!task.due_at) return priorityScore;
-  const due = new Date(task.due_at);
-  if (isNaN(due.getTime())) return priorityScore;
-  const daysUntilDue = Math.ceil((due.getTime() - now.getTime()) / 86_400_000);
-  const dueScore = daysUntilDue < 0 ? 100 + Math.min(30, Math.abs(daysUntilDue))
-    : daysUntilDue <= 1 ? 80
-    : daysUntilDue <= 3 ? 60
-    : daysUntilDue <= 7 ? 40
-    : Math.max(0, 30 - Math.floor(daysUntilDue / 7));
-  return priorityScore + dueScore + (task.status === 'in_progress' ? 4 : 0);
-}
-
-export function orderTasksByPriority<T extends PrioritizableTask>(tasks: T[], now = new Date()): T[] {
-  return [...tasks].sort((a, b) => taskPriorityScore(b, now) - taskPriorityScore(a, now));
 }
 
 export function executionMetrics(
@@ -187,8 +222,21 @@ export function advanceReminderSchedule(
   return next.toISOString();
 }
 
+export function studySessionMinutes(session: {
+  elapsed_seconds?: number | null;
+  duration_minutes?: number | null;
+}): number {
+  const elapsedSeconds = Number(session.elapsed_seconds) || 0;
+  return elapsedSeconds > 0 ? elapsedSeconds / 60 : Number(session.duration_minutes) || 0;
+}
+
 export function analyticsFromRecords(records: {
-  studySessions: Array<{ duration_minutes: number; subject_id: number | null; started_at: string }>;
+  studySessions: Array<{
+    duration_minutes: number;
+    elapsed_seconds?: number | null;
+    subject_id: number | null;
+    started_at: string;
+  }>;
   tasks: Array<{ status: string; priority: string }>;
   habits: Array<{ id: number }>;
   habitEntries: Array<{ completed: number }>;
@@ -196,10 +244,10 @@ export function analyticsFromRecords(records: {
   const subjectMinutes = new Map<string, number>();
   for (const session of records.studySessions) {
     const key = session.subject_id ? String(session.subject_id) : 'Unassigned';
-    subjectMinutes.set(key, (subjectMinutes.get(key) || 0) + session.duration_minutes);
+    subjectMinutes.set(key, (subjectMinutes.get(key) || 0) + studySessionMinutes(session));
   }
   return {
-    totalStudyMinutes: records.studySessions.reduce((sum, item) => sum + item.duration_minutes, 0),
+    totalStudyMinutes: records.studySessions.reduce((sum, item) => sum + studySessionMinutes(item), 0),
     completedTasks: records.tasks.filter(task => task.status === 'completed').length,
     openTasks: records.tasks.filter(task => task.status !== 'completed').length,
     habitCompletionRate: records.habitEntries.length

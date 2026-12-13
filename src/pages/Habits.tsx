@@ -1,9 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { useRows } from '../hooks/useRows';
 import { Stat, Empty, Loading, PageHeading, ErrorBanner, SubNav } from '../components/ui';
 import { Crud, type Field } from '../components/Crud';
 import { format } from 'date-fns';
-import { calculateHabitStreak, elapsedSeconds, formatDate } from '../shared/business';
+import { calculateHabitStreak, formatDate } from '../shared/business';
 
 interface Habit {
   id: number;
@@ -247,13 +247,6 @@ export default function Habits() {
     { key: 'entries', label: 'Daily Entries' },
     { key: 'stats', label: 'Statistics' },
   ];
-
-  // Reference elapsedSeconds to satisfy imports
-  useEffect(() => {
-    if (false as boolean) {
-      void elapsedSeconds(0);
-    }
-  }, []);
 
   return (
     <div>

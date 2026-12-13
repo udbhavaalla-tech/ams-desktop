@@ -28,6 +28,7 @@ export function Crud({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   async function reload() {
     setLoading(true);
@@ -54,6 +55,8 @@ export function Crud({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
+    setSaving(true);
     const form = new FormData(event.currentTarget);
     const values: Record<string, unknown> = {};
     for (const field of fields) {
@@ -74,6 +77,8 @@ export function Crud({
       await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save record');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -134,7 +139,7 @@ export function Crud({
                   <input name={field.name} type={field.type || 'text'} required={field.required} placeholder={field.placeholder} value={String(values[field.name] ?? field.defaultValue ?? '')} onChange={event => changeValue(field.name, event.target.value)} />}
               </label>
             ))}</div>
-            <div className="modal-actions"><button type="button" className="ghost" onClick={() => setOpen(false)}>Cancel</button><button className="primary" type="submit">Save</button></div>
+            <div className="modal-actions"><button type="button" className="ghost" onClick={() => setOpen(false)}>Cancel</button><button className="primary" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button></div>
           </form>
         </div>
       )}

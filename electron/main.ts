@@ -1,4 +1,6 @@
 import { app, BrowserWindow, ipcMain, dialog, Notification } from 'electron';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { AmsDatabase } from './database';
@@ -9,18 +11,63 @@ let database: AmsDatabase;
 let startupError = '';
 let reminderTimer: NodeJS.Timeout | null = null;
 
-// Isolated profile override for local QA; the normal app always uses Electron's default userData path.
-if (!app.isPackaged && process.env.AMS_TEST_PROFILE) {
-  app.setPath('userData', path.resolve(process.env.AMS_TEST_PROFILE));
+function containsPath(root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+function configureIsolatedUserData(): void {
+  const requestedPath = process.env.AMS_ISOLATED_USER_DATA_DIR;
+  if (!requestedPath) return;
+  if (app.isPackaged) throw new Error('AMS isolated user data is only allowed in development builds.');
+
+  const isolatedPath = path.resolve(requestedPath);
+  const tempRoot = path.resolve(os.tmpdir());
+  if (!containsPath(tempRoot, isolatedPath) || isolatedPath === tempRoot) {
+    throw new Error('AMS isolated user data must be a new directory inside the operating system temporary folder.');
+  }
+  const protectedRoots = [
+    path.resolve(app.getPath('userData')),
+    path.resolve(app.getPath('appData'), 'ams-desktop'),
+  ];
+  if (protectedRoots.some(root => containsPath(root, isolatedPath) || containsPath(isolatedPath, root))) {
+    throw new Error('AMS isolated user data cannot overlap the normal AMS profile.');
+  }
+  if (fs.existsSync(isolatedPath)) throw new Error('AMS isolated user data directory must not already exist.');
+
+  fs.mkdirSync(isolatedPath);
+  if (fs.readdirSync(isolatedPath).length !== 0) throw new Error('AMS isolated user data directory is not empty.');
+  app.setPath('userData', isolatedPath);
+  if (path.resolve(app.getPath('userData')) !== isolatedPath) {
+    throw new Error('Electron did not retain the requested isolated user data path.');
+  }
+  console.info(`[AMS startup] Isolated user data configured: ${isolatedPath}`);
+}
+
+function verifyIsolatedDatabaseTarget(): void {
+  if (!process.env.AMS_ISOLATED_USER_DATA_DIR) return;
+  const expectedPath = path.resolve(process.env.AMS_ISOLATED_USER_DATA_DIR);
+  const actualPath = path.resolve(app.getPath('userData'));
+  if (actualPath !== expectedPath) throw new Error('AMS user data path changed before database initialization.');
+  if (fs.existsSync(path.join(actualPath, 'ams.sqlite'))) {
+    throw new Error('Isolated AMS database already exists; refusing to initialize it.');
+  }
+}
+
+try {
+  configureIsolatedUserData();
+} catch (error) {
+  startupError = error instanceof Error ? error.message : 'Could not configure isolated user data.';
+  console.error('[AMS startup] Isolated user data setup failed:', error);
 }
 
 async function createWindow(): Promise<void> {
   win = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 760,
-    minHeight: 600,
-    backgroundColor: '#f8fafc',
+    minWidth: 1020,
+    minHeight: 700,
+    backgroundColor: '#0b1020',
     titleBarStyle: 'hiddenInset',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -32,7 +79,7 @@ async function createWindow(): Promise<void> {
   if (!app.isPackaged) {
     await win.loadURL('http://localhost:5173');
   } else {
-    await win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+    await win.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'));
   }
 }
 
@@ -50,6 +97,17 @@ function registerIpc(): void {
   ipcMain.handle('db:create', (_event, entity: string, input: Record<string, unknown>) => requireDatabase().create(entity, input));
   ipcMain.handle('db:update', (_event, entity: string, id: number, input: Record<string, unknown>) => requireDatabase().update(entity, id, input));
   ipcMain.handle('db:delete', (_event, entity: string, id: number) => requireDatabase().delete(entity, id));
+  ipcMain.handle('db:save-agent', (_event, id: number | undefined, input: Record<string, unknown>, toolIds: number[], projectIds: number[]) =>
+    requireDatabase().saveAgent(id, input, toolIds, projectIds));
+  ipcMain.handle('db:archive-agent', (_event, id: number) => requireDatabase().archiveAgent(id));
+  ipcMain.handle('db:restore-agent', (_event, id: number) => requireDatabase().restoreAgent(id));
+  ipcMain.handle('task:save', (_event, id: number | undefined, input: Record<string, unknown>, assignments: Array<{ agent_id: number; responsibility: string }>, toolIds: number[]) =>
+    requireDatabase().saveDelegatedTask(id, input, assignments, toolIds));
+  ipcMain.handle('task:transition', (_event, id: number, status: string) => requireDatabase().transitionTask(id, status));
+  ipcMain.handle('task:submit', (_event, taskId: number, assignmentId: number, output: string, notes?: string) =>
+    requireDatabase().submitTask(taskId, assignmentId, output, notes));
+  ipcMain.handle('task:review', (_event, taskId: number, decision: string, feedback: string, reviewer?: string) =>
+    requireDatabase().reviewTask(taskId, decision, feedback, reviewer));
   ipcMain.handle('db:query', (_event, sql: string, params?: unknown[]) => requireDatabase().custom(sql, params));
   ipcMain.handle('backup:create', async () => {
     const result = await dialog.showSaveDialog(win!, {
@@ -130,6 +188,11 @@ function startReminderScheduler(): void {
 
 app.whenReady().then(async () => {
   try {
+    if (startupError) throw new Error(startupError);
+    verifyIsolatedDatabaseTarget();
+    if (process.env.AMS_ISOLATED_USER_DATA_DIR) {
+      console.info(`[AMS startup] Database path: ${path.join(app.getPath('userData'), 'ams.sqlite')}`);
+    }
     database = new AmsDatabase();
     await database.initialize();
   } catch (error) {
