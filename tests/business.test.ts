@@ -215,6 +215,7 @@ describe('SQLite migrations and repositories', () => {
     for (const table of ['ai_divisions', 'ai_tools', 'ai_agents', 'agent_tasks', 'agent_activity', 'work_sessions', 'task_agents']) {
       expect(db.exec(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '${table}'`)[0].values[0][0]).toBe(1);
     }
+    expect(db.exec("SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name IN ('unit_id','topic_id','inbox','completed_at','output_reference')")[0].values[0][0]).toBe(5);
     expect(db.exec("SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name IN ('subject_id','due_at','estimated_minutes')")[0].values[0][0]).toBe(3);
     expect(db.exec("SELECT COUNT(*) FROM pragma_table_info('task_workflows') WHERE name IN ('execution_status','review_status','completed_at','actual_output')")[0].values[0][0]).toBe(4);
     db.close();

@@ -1,8 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useRows } from '../hooks/useRows';
 import { Stat, Empty, Loading, PageHeading, ErrorBanner } from '../components/ui';
+import QuickCapture from '../components/QuickCapture';
 import { format, isAfter, isBefore, startOfWeek, endOfWeek, isToday } from 'date-fns';
-import { calculateSyllabusCompletion } from '../shared/business';
+import { calculateSyllabusCompletion, executionMetrics, orderTasksByPriority } from '../shared/business';
 
 interface Programme {
   id: string | number;
@@ -42,11 +44,14 @@ interface Topic {
 interface Task {
   id: string | number;
   subject_id?: string | number;
+  topic_id?: string | number | null;
   title: string;
   due_at?: string;
-  status?: string;
+  status: string;
   priority?: 'low' | 'medium' | 'high' | 'urgent' | string;
   description?: string;
+  completed_at?: string | null;
+  estimated_minutes?: number | null;
 }
 
 interface StudySession {
@@ -55,6 +60,10 @@ interface StudySession {
   title?: string;
   duration_minutes: number;
   created_at?: string;
+  started_at: string;
+  elapsed_seconds?: number;
+  status?: string;
+  task_id?: number | string | null;
   date?: string;
   notes?: string;
 }
@@ -132,11 +141,25 @@ function getTopicCompletion(relevantTopics: Topic[]): number {
 }
 
 export default function Dashboard(): JSX.Element {
+  const navigate = useNavigate();
+  const [actionError, setActionError] = useState('');
   const { rows: programmes = [], loading: progLoading, error: progError } = useRows<Programme>('programmes');
   const { rows: subjects = [], loading: subjLoading, error: subjError } = useRows<Subject>('subjects');
   const { rows: units = [] } = useRows<Unit>('units');
   const { rows: topics = [] } = useRows<Topic>('topics');
-  const { rows: tasks = [], loading: tasksLoading, error: tasksError } = useRows<Task>('tasks');
+  const tasksResult = useRows<Task>('tasks');
+  const tasks = tasksResult.rows;
+  const tasksLoading = tasksResult.loading;
+  const tasksError = tasksResult.error;
+  const completeTask = async (taskId: string | number) => {
+    setActionError('');
+    try {
+      await window.ams.db.update('tasks', Number(taskId), { status: 'completed' });
+      await tasksResult.reload();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not complete this task.');
+    }
+  };
   const { rows: studySessions = [], loading: sessionsLoading, error: sessionsError } = useRows<StudySession>('study_sessions');
   const { rows: habits = [] } = useRows<Habit>('habits');
   const { rows: habitEntries = [] } = useRows<HabitEntry>('habit_entries');
@@ -165,6 +188,8 @@ export default function Dashboard(): JSX.Element {
   const openTasks = useMemo(() => {
     return tasks.filter((t) => t.status !== 'completed');
   }, [tasks]);
+
+  const todayExecution = useMemo(() => executionMetrics(tasks, studySessions, now), [tasks, studySessions, now]);
 
   // 4. Study time (total duration_minutes from study_sessions, display as hours e.g. '12.5 hrs')
   const studyTimeHoursStr = useMemo(() => {
@@ -274,16 +299,15 @@ export default function Dashboard(): JSX.Element {
   }, [timetableSessions, calendarEvents, now, subjectsMap]);
 
   // 4. Upcoming Tasks panel (up to 8 open tasks sorted by due_at)
-  const upcomingTasks = useMemo(() => {
-    return tasks
-      .filter((t) => t.status !== 'completed')
-      .sort((a, b) => {
-        if (!a.due_at) return 1;
-        if (!b.due_at) return -1;
-        return new Date(a.due_at).getTime() - new Date(b.due_at).getTime();
-      })
-      .slice(0, 8);
-  }, [tasks]);
+  const todayMissionTasks = useMemo(() => {
+    const open = tasks.filter(task => task.status !== 'completed');
+    const beforeTomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const dueNow = open.filter(task => {
+      const due = safeParseDate(task.due_at);
+      return due && due < beforeTomorrow;
+    });
+    return orderTasksByPriority(dueNow.length ? dueNow : open, now).slice(0, 8);
+  }, [tasks, now]);
 
   // 5. Upcoming Calendar Events panel (up to 8 future events)
   const upcomingEvents = useMemo(() => {
@@ -338,16 +362,19 @@ export default function Dashboard(): JSX.Element {
 
   return (
     <div className="page-screen page-dashboard page-container" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      <PageHeading title="Academic Dashboard" subtitle="Overview of your programmes, subjects, tasks, and daily schedule" />
+      <PageHeading title="Today" subtitle={format(now, 'EEEE, MMMM d')}>
+        <QuickCapture subjects={subjects} units={units} topics={topics} onSaved={() => void tasksResult.reload()} />
+      </PageHeading>
 
       {primaryError && <ErrorBanner error={primaryError} />}
+      {actionError && <ErrorBanner message={actionError} />}
 
-      {/* Row 1 Stats Grid (4 columns) */}
+      {/* Today's execution summary */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
-        <Stat label="Active Programmes" value={activeProgrammesCount} />
-        <Stat label="Total Subjects" value={totalSubjectsCount} />
-        <Stat label="Open Tasks" value={openTasks.length} />
-        <Stat label="Study Time" value={studyTimeHoursStr} />
+        <Stat label="Completed today" value={todayExecution.completedToday} accent="success" />
+        <Stat label="Open tasks" value={openTasks.length} />
+        <Stat label="Overdue" value={overdueTasksCount} accent="warning" />
+        <Stat label="Study today" value={todayExecution.studyMinutesToday} suffix="min" />
       </div>
 
       {/* Row 2 Stats Grid (4 columns) */}
@@ -424,7 +451,7 @@ export default function Dashboard(): JSX.Element {
           )}
         </div>
 
-        {/* Panel 4: Upcoming Tasks */}
+        {/* Panel 4: Today's mission */}
         <div
           className="dashboard-panel"
           style={{
@@ -438,15 +465,15 @@ export default function Dashboard(): JSX.Element {
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, color: '#e5e7eb' }}>Upcoming Tasks</h3>
-            <span style={{ fontSize: '0.8rem', color: '#7f8aa3' }}>{upcomingTasks.length} open</span>
+            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, color: '#e5e7eb' }}>Today&apos;s priorities</h3>
+            <button className="ghost" onClick={() => navigate('/tasks?view=today')}>View tasks</button>
           </div>
 
-          {upcomingTasks.length === 0 ? (
+          {todayMissionTasks.length === 0 ? (
             <Empty message="No pending tasks found" />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {upcomingTasks.map((t) => {
+              {todayMissionTasks.map((t) => {
                 const dueDate = safeParseDate(t.due_at);
                 const isTaskOverdue = dueDate && isBefore(dueDate, now);
                 const priorityColor =
@@ -511,6 +538,10 @@ export default function Dashboard(): JSX.Element {
                       >
                         {t.status || 'open'}
                       </span>
+                      {t.subject_id && <button className="ghost task-inline-action" onClick={() => navigate(`/academics?subjectId=${t.subject_id}`)}>Subject</button>}
+                      {t.topic_id && <button className="ghost task-inline-action" onClick={() => navigate(`/academics?topicId=${t.topic_id}`)}>Topic</button>}
+                      <button className="ghost" onClick={() => void completeTask(t.id)}>Complete</button>
+                      <button className="primary" onClick={() => navigate(`/study?taskId=${t.id}`)}>Focus</button>
                     </div>
                   </div>
                 );

@@ -287,6 +287,71 @@ export const migrations: Array<[number, string, string]> = [
     CREATE INDEX IF NOT EXISTS idx_task_reviews_task ON task_reviews(task_id, reviewed_at);
     CREATE INDEX IF NOT EXISTS idx_task_activity_task_recent ON task_activity(task_id, created_at);
   `],
+  [5, 'academic_execution_links_and_agent_profiles', `
+    ALTER TABLE tasks ADD COLUMN unit_id INTEGER REFERENCES units(id) ON DELETE SET NULL;
+    ALTER TABLE tasks ADD COLUMN topic_id INTEGER REFERENCES topics(id) ON DELETE SET NULL;
+    ALTER TABLE tasks ADD COLUMN inbox INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE tasks ADD COLUMN completed_at TEXT;
+    ALTER TABLE tasks ADD COLUMN output_reference TEXT;
+    ALTER TABLE tasks ADD COLUMN semester_id INTEGER REFERENCES semesters(id) ON DELETE SET NULL;
+    ALTER TABLE tasks ADD COLUMN programme_id INTEGER REFERENCES programmes(id) ON DELETE SET NULL;
+    UPDATE tasks SET semester_id = (SELECT semester_id FROM subjects WHERE subjects.id = tasks.subject_id) WHERE subject_id IS NOT NULL;
+    UPDATE tasks SET programme_id = (SELECT semesters.programme_id FROM semesters JOIN subjects ON subjects.semester_id = semesters.id WHERE subjects.id = tasks.subject_id) WHERE subject_id IS NOT NULL;
+    ALTER TABLE timetable_sessions ADD COLUMN task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL;
+    ALTER TABLE study_sessions ADD COLUMN topic_id INTEGER REFERENCES topics(id) ON DELETE SET NULL;
+    ALTER TABLE study_sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'manual';
+    ALTER TABLE study_sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'completed';
+    ALTER TABLE study_sessions ADD COLUMN last_resumed_at TEXT;
+    ALTER TABLE study_sessions ADD COLUMN paused_seconds INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE ai_agents ADD COLUMN designation TEXT;
+    ALTER TABLE ai_agents ADD COLUMN characteristics TEXT;
+    ALTER TABLE ai_agents ADD COLUMN responsibilities TEXT;
+    ALTER TABLE ai_agents ADD COLUMN is_leadership INTEGER NOT NULL DEFAULT 0;
+    UPDATE OR IGNORE ai_divisions SET name = 'Purple Division — Personal Development', description = 'Academics, engineering, programming, research, scientific learning and personal development.' WHERE name = 'Purple — Personal Development & Academics';
+    UPDATE OR IGNORE ai_divisions SET name = 'Yellow Division — Creative Studio', description = 'Creative projects, content creation, storytelling, visual design, branding, market research and experimentation.' WHERE name = 'Yellow — Creative & Content Division';
+    UPDATE OR IGNORE ai_divisions SET name = 'Green Division — One For Grind Management', description = 'Community development, educational resources, documentation, presentations, design, automation and organisational projects.' WHERE name = 'Green — One For Grind & Growth';
+    CREATE TABLE IF NOT EXISTS task_agents (
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      agent_id INTEGER NOT NULL REFERENCES ai_agents(id) ON DELETE CASCADE,
+      assigned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY(task_id, agent_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_tasks_topic ON tasks(topic_id);
+    CREATE INDEX IF NOT EXISTS idx_timetable_task ON timetable_sessions(task_id);
+    CREATE INDEX IF NOT EXISTS idx_study_task ON study_sessions(task_id);
+    CREATE INDEX IF NOT EXISTS idx_study_started ON study_sessions(started_at);
+    CREATE INDEX IF NOT EXISTS idx_task_agents_agent ON task_agents(agent_id, task_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_focus_session ON study_sessions(status) WHERE status IN ('running', 'paused');
+  `],
+];
+
+export interface AIAgentPresetMember {
+  name: string;
+  platform: string;
+  designation: string;
+  characteristics: string;
+  responsibilities: string;
+  division: 'leadership' | 'purple' | 'yellow' | 'green';
+}
+
+export const aiAgentOrganisationPreset: AIAgentPresetMember[] = [
+  { name: 'Senku Ishigami', platform: 'ChatGPT 1', designation: 'Chief Strategist & Master Prompter', characteristics: 'Scientific, analytical, logical, strategic, efficient.', responsibilities: 'Strategic planning, task decomposition, prompt engineering, task delegation, coordination between divisions, progress evaluation and decision-making support.', division: 'leadership' },
+  { name: 'Ciel', platform: 'ChatGPT 2', designation: 'Chief Systems Architect & Skill Director', characteristics: 'Precise, systematic, intelligent, organised, optimisation-oriented.', responsibilities: 'Skill creation, reusable instruction systems, AI configuration, workflow optimisation, skill testing, skill distribution and maintaining the skill library.', division: 'leadership' },
+  { name: 'Sung Jinwoo', platform: 'Perplexity 2', designation: 'Academic Research Specialist', characteristics: 'Investigative, evidence-driven, analytical, independent.', responsibilities: 'Scientific papers, technical research, academic resources, emerging technologies, research institutions and credible sources.', division: 'purple' },
+  { name: 'Mayuri Kurotsuchi', platform: 'DeepSeek', designation: 'Technical Tutor', characteristics: 'Experimental, analytical, rigorous, technically curious.', responsibilities: 'Programming, mathematics, electronics, circuit analysis, semiconductor technology, Python, C, DSA and technical problem-solving.', division: 'purple' },
+  { name: 'Nico Robin', platform: 'Microsoft Copilot', designation: 'Knowledge Research & Documentation Specialist', characteristics: 'Calm, knowledgeable, insightful, organised.', responsibilities: 'Document analysis, information extraction, knowledge organisation, summaries, reference documents and Microsoft productivity workflows.', division: 'purple' },
+  { name: 'Asta', platform: 'LM Studio', designation: 'Offline Expert & Personal Planning Assistant', characteristics: 'Persistent, practical, adaptable, resourceful.', responsibilities: 'Offline AI assistance, local document analysis, planning, summarisation, organisation and tasks that can be completed using locally available models.', division: 'purple' },
+  { name: 'Yami Sukehiro', platform: 'GitHub Copilot', designation: 'Chief Development Engineer', characteristics: 'Direct, technical, decisive, execution-focused.', responsibilities: 'Programming, software engineering, debugging, code implementation, development projects and technical problem-solving.', division: 'purple' },
+  { name: 'Bulma', platform: 'Gemini 1', designation: 'Creative Director', characteristics: 'Innovative, bold, imaginative, visionary, design-conscious.', responsibilities: 'Creative direction, branding, concepts, visual identity, storyboards, creative briefs and project ideation.', division: 'yellow' },
+  { name: 'Kisuke Urahara', platform: 'Perplexity 1', designation: 'Market Research Analyst', characteristics: 'Strategic, curious, observant, analytical, unconventional.', responsibilities: 'Competitor analysis, audience research, market opportunities, content demand, industry trends and strategic insights.', division: 'yellow' },
+  { name: 'Rimuru Tempest', platform: 'Kimi', designation: 'Scriptwriting & Storytelling Specialist', characteristics: 'Adaptable, creative, expressive, engaging.', responsibilities: 'YouTube scripts, narration, educational explainers, storytelling, documentaries and short-form content.', division: 'yellow' },
+  { name: 'Mei Hatsume', platform: 'Gemini 2', designation: 'Motion Graphics & Visual Experimentation Specialist', characteristics: 'Inventive, energetic, experimental, technically creative.', responsibilities: 'Motion graphics, animation concepts, scientific visualisations, storyboard sequences, transitions and visual experimentation.', division: 'yellow' },
+  { name: 'Usopp', platform: 'Grok', designation: 'Trend Scout & Creative Ideation Specialist', characteristics: 'Imaginative, unconventional, trend-aware, opportunistic.', responsibilities: 'Trend discovery, content hooks, creative brainstorming, online discussions, emerging opportunities and audience reactions.', division: 'yellow' },
+  { name: 'Momo Yaoyorozu', platform: 'Gemini 3', designation: 'Documentation & Educational Content Specialist', characteristics: 'Organised, articulate, structured, resourceful.', responsibilities: 'Educational notes, guides, handouts, workshop materials, announcements, documentation and learning resources.', division: 'green' },
+  { name: 'Julius Novachrono', platform: 'Gamma', designation: 'Presentation Architect', characteristics: 'Visionary, structured, communicative, presentation-oriented.', responsibilities: 'Educational presentations, project slides, technical explainers, workshops, roadmaps and visual communication.', division: 'green' },
+  { name: 'Nami', platform: 'Adobe Express', designation: 'Visual Design Specialist', characteristics: 'Practical, creative, visually strategic, brand-conscious.', responsibilities: 'Posters, thumbnails, infographics, branding, educational graphics, community visuals and promotional designs.', division: 'green' },
+  { name: 'Mimosa Vermillion', platform: 'n8n', designation: 'Automation Engineer', characteristics: 'Systematic, reliable, efficient, workflow-oriented.', responsibilities: 'Workflow automation, repetitive tasks, community operations, task tracking, information management and organisational systems.', division: 'green' },
+  { name: 'Franky', platform: 'Manus', designation: 'Project Execution Specialist', characteristics: 'Action-oriented, ambitious, hands-on, execution-driven.', responsibilities: 'Multi-step projects, research execution, deliverables, file processing, project workflows and structured task completion.', division: 'green' },
 ];
 
 export const initialAcademicProfilePreset = `

@@ -1,18 +1,28 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useRows } from '../hooks/useRows';
 import { Stat, Empty, Loading, PageHeading, ErrorBanner, SubNav } from '../components/ui';
 import { Crud, type Field } from '../components/Crud';
-import { format, isPast, isThisWeek } from 'date-fns';
+import { format, isPast, isThisWeek, isToday, isFuture } from 'date-fns';
+import { orderTasksByPriority } from '../shared/business';
 
 export interface Task {
   id: string | number;
   title: string;
   description?: string | null;
+  programme_id?: string | number | null;
+  semester_id?: string | number | null;
   subject_id?: string | number | null;
   due_at?: string | null;
   priority?: 'low' | 'medium' | 'high';
-  status?: 'pending' | 'in_progress' | 'completed';
+  status?: 'pending' | 'in_progress' | 'completed' | 'blocked';
   estimated_minutes?: number | null;
+  actual_minutes?: number;
+  inbox?: number | boolean;
+  unit_id?: string | number | null;
+  topic_id?: string | number | null;
+  completed_at?: string | null;
+  assigned_agent_ids?: number[];
   created_at?: string;
   updated_at?: string;
 }
@@ -24,21 +34,32 @@ export interface Subject {
   color?: string;
 }
 
-type StatusFilter = 'all' | 'pending' | 'in_progress' | 'completed';
+type StatusFilter = 'all' | 'pending' | 'in_progress' | 'completed' | 'blocked';
 type PriorityFilter = 'all' | 'high' | 'medium' | 'low';
 type SubNavTab = 'all' | 'priority' | 'subject';
+type QuickFilter = 'all' | 'inbox' | 'today' | 'upcoming';
 
 export default function Tasks() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialView = searchParams.get('view');
+  const taskFromLink = searchParams.get('taskId');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('all');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<SubNavTab>('all');
   const [selectedTaskId, setSelectedTaskId] = useState<string | number | null>(null);
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>(initialView === 'today' || initialView === 'upcoming' || initialView === 'inbox' ? initialView : 'all');
 
   // Load tasks and subjects
   const tasksHook = useRows<Task>('tasks', 'due_at ASC');
+  const programmesHook = useRows<{ id: number; name: string }>('programmes', 'name ASC');
+  const semestersHook = useRows<{ id: number; name: string; programme_id: number }>('semesters', 'name ASC');
   const subjectsHook = useRows<Subject>('subjects', 'name ASC');
+  const unitsHook = useRows<{ id: number; subject_id: number; name: string }>('units', 'name ASC');
+  const topicsHook = useRows<{ id: number; unit_id: number; name: string }>('topics', 'name ASC');
+  const agentsHook = useRows<{ id: number; name: string; designation?: string }>('ai_agents', 'name ASC');
 
   const tasks: Task[] = useMemo(() => {
     if (Array.isArray(tasksHook)) return tasksHook[0] ?? [];
@@ -52,6 +73,18 @@ export default function Tasks() {
     if (Array.isArray(subjectsHook)) return subjectsHook[0] ?? [];
     return subjectsHook?.rows ?? [];
   }, [subjectsHook]);
+  const units = unitsHook.rows;
+  const topics = topicsHook.rows;
+  const agents = agentsHook.rows;
+  const programmes = programmesHook.rows;
+  const semesters = semestersHook.rows;
+
+  useEffect(() => {
+    if (!taskFromLink || tasksLoading || !tasks.some(task => String(task.id) === taskFromLink)) return;
+    setSelectedTaskId(taskFromLink);
+    const edit = () => document.querySelector<HTMLButtonElement>(`button[data-edit-id="${taskFromLink}"]`)?.click();
+    window.setTimeout(edit, 250);
+  }, [taskFromLink, tasksLoading, tasks]);
 
   const subjectMap = useMemo(() => {
     const map = new Map<string | number, Subject>();
@@ -110,10 +143,15 @@ export default function Tasks() {
       if (subjectFilter !== 'all') {
         if (String(task.subject_id ?? '') !== String(subjectFilter)) return false;
       }
+      if (quickFilter === 'inbox' && !Boolean(task.inbox)) return false;
+      if (quickFilter === 'today' && (!task.due_at || !isToday(parseDate(task.due_at) || new Date(0)))) return false;
+      if (quickFilter === 'upcoming' && (!task.due_at || !isFuture(parseDate(task.due_at) || new Date(0)) || task.status === 'completed')) return false;
 
       return true;
     });
-  }, [tasks, search, statusFilter, priorityFilter, subjectFilter]);
+  }, [tasks, search, statusFilter, priorityFilter, subjectFilter, quickFilter]);
+
+  const prioritizedTasks = useMemo(() => orderTasksByPriority(filteredTasks.filter(task => task.status !== 'completed')), [filteredTasks]);
 
   // Priority metadata styling helper
   const getPriorityStyle = (priority?: string) => {
@@ -135,6 +173,8 @@ export default function Tasks() {
         return { label: 'Completed', color: '#10b981', bg: 'rgba(16, 185, 129, 0.15)', border: 'rgba(16, 185, 129, 0.3)' };
       case 'in_progress':
         return { label: 'In Progress', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.15)', border: 'rgba(59, 130, 246, 0.3)' };
+      case 'blocked':
+        return { label: 'Blocked', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.12)', border: 'rgba(239, 68, 68, 0.28)' };
       case 'pending':
       default:
         return { label: 'Pending', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)', border: 'rgba(245, 158, 11, 0.3)' };
@@ -176,6 +216,14 @@ export default function Tasks() {
         placeholder: 'Task description, notes, or assignment criteria...',
       },
       {
+        name: 'programme_id', label: 'Programme', type: 'select',
+        options: [{ label: 'None / General', value: '' }, ...programmes.map((programme) => ({ label: programme.name, value: programme.id }))],
+      },
+      {
+        name: 'semester_id', label: 'Semester', type: 'select',
+        options: [{ label: 'None', value: '' }, ...semesters.map((semester) => ({ label: `${programmes.find((programme) => String(programme.id) === String(semester.programme_id))?.name || 'Programme'} · ${semester.name}`, value: semester.id }))],
+      },
+      {
         name: 'subject_id',
         label: 'Subject',
         type: 'select',
@@ -185,6 +233,31 @@ export default function Tasks() {
             label: s.code ? `[${s.code}] ${s.name}` : s.name,
             value: s.id,
           })),
+        ],
+      },
+      {
+        name: 'unit_id',
+        label: 'Unit',
+        type: 'select',
+        options: [
+          { label: 'None', value: '' },
+          ...units.map((unit) => ({
+            label: `${subjects.find(subject => String(subject.id) === String(unit.subject_id))?.name || 'Subject'} · ${unit.name}`,
+            value: unit.id,
+          })),
+        ],
+      },
+      {
+        name: 'topic_id',
+        label: 'Topic',
+        type: 'select',
+        options: [
+          { label: 'None', value: '' },
+          ...topics.map((topic) => {
+            const unit = units.find(item => String(item.id) === String(topic.unit_id));
+            const subject = unit && subjects.find(item => String(item.id) === String(unit.subject_id));
+            return { label: `${subject?.name || 'Subject'} · ${unit?.name || 'Unit'} · ${topic.name}`, value: topic.id };
+          }),
         ],
       },
       {
@@ -211,6 +284,7 @@ export default function Tasks() {
           { label: 'Pending', value: 'pending' },
           { label: 'In Progress', value: 'in_progress' },
           { label: 'Completed', value: 'completed' },
+          { label: 'Blocked', value: 'blocked' },
         ],
         defaultValue: 'pending',
       },
@@ -220,8 +294,14 @@ export default function Tasks() {
         type: 'number',
         placeholder: 'e.g. 45',
       },
+      { name: 'inbox', label: 'Keep in Quick Capture Inbox', type: 'checkbox' },
+      { name: 'output_reference', label: 'Deliverable reference', type: 'text', placeholder: 'Optional link or file reference' },
+      {
+        name: 'assigned_agent_ids', label: 'Assign AI agents', type: 'multiselect',
+        options: agents.map(agent => ({ value: agent.id, label: `${agent.name}${agent.designation ? ` · ${agent.designation}` : ''}` })),
+      },
     ],
-    [subjects]
+    [subjects, units, topics, agents, programmes, semesters]
   );
 
   // Filter function passed to Crud component
@@ -242,9 +322,12 @@ export default function Tasks() {
       if (subjectFilter !== 'all' && String(item.subject_id ?? '') !== String(subjectFilter)) {
         return false;
       }
+      if (quickFilter === 'inbox' && !Boolean(item.inbox)) return false;
+      if (quickFilter === 'today' && (!item.due_at || !isToday(parseDate(item.due_at) || new Date(0)))) return false;
+      if (quickFilter === 'upcoming' && (!item.due_at || !isFuture(parseDate(item.due_at) || new Date(0)) || item.status === 'completed')) return false;
       return true;
     };
-  }, [search, statusFilter, priorityFilter, subjectFilter]);
+  }, [search, statusFilter, priorityFilter, subjectFilter, quickFilter]);
 
   // SubNav tab items
   const subNavItems = useMemo(
@@ -293,6 +376,8 @@ export default function Tasks() {
     const pStyle = getPriorityStyle(task.priority);
     const sBadge = getStatusBadge(task.status);
     const subject = task.subject_id ? subjectMap.get(task.subject_id) : null;
+    const topic = task.topic_id ? topics.find(item => String(item.id) === String(task.topic_id)) : null;
+    const assignedAgents = agents.filter(agent => task.assigned_agent_ids?.map(String).includes(String(agent.id)));
     const dueDate = parseDate(task.due_at);
     const isTaskOverdue = dueDate && isPast(dueDate) && task.status !== 'completed';
 
@@ -431,6 +516,10 @@ export default function Tasks() {
             </span>
           </div>
 
+          {subject && <button className="ghost task-inline-action" onClick={(event) => { event.stopPropagation(); navigate(`/academics?subjectId=${subject.id}`); }}>Open subject</button>}
+          {topic && <button className="ghost task-inline-action" onClick={(event) => { event.stopPropagation(); navigate(`/academics?topicId=${topic.id}`); }}>Open topic</button>}
+          {task.status !== 'completed' && <button className="primary task-inline-action" onClick={(event) => { event.stopPropagation(); navigate(`/study?taskId=${task.id}`); }}>Start focus</button>}
+
           {/* Due date */}
           <div
             style={{
@@ -448,6 +537,12 @@ export default function Tasks() {
             </span>
           </div>
         </div>
+        <div className="task-time-meta">
+          <span>Plan {Number(task.estimated_minutes || 0)} min</span>
+          <span>Logged {Math.round(Number(task.actual_minutes || 0))} min</span>
+          {task.inbox ? <span className="badge">Inbox</span> : null}
+          {assignedAgents.length > 0 && <span>Agents: {assignedAgents.map(agent => agent.name).join(', ')}</span>}
+        </div>
       </div>
     );
   };
@@ -458,9 +553,17 @@ export default function Tasks() {
       <PageHeading
         title="Tasks"
         description="Organize, track, and prioritize your academic assignments and coursework."
-      />
+      >
+        <button className="ghost" onClick={() => navigate('/delegation')}>Delegation &amp; Review</button>
+      </PageHeading>
 
       {tasksError && <ErrorBanner message={tasksError} />}
+
+      <div className="subnav task-quick-filters" aria-label="Task views">
+        {([['all', 'All tasks'], ['inbox', 'Quick Capture Inbox'], ['today', 'Due today'], ['upcoming', 'Upcoming']] as Array<[QuickFilter, string]>).map(([key, label]) => (
+          <button key={key} className={quickFilter === key ? 'active' : ''} onClick={() => setQuickFilter(key)}>{label}</button>
+        ))}
+      </div>
 
       {/* 3. Stats row */}
       <div
@@ -563,13 +666,14 @@ export default function Tasks() {
           {/* Status buttons */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '13px', color: '#7f8aa3', fontWeight: 500 }}>Status:</span>
-            {(['all', 'pending', 'in_progress', 'completed'] as StatusFilter[]).map((st) => {
+            {(['all', 'pending', 'in_progress', 'completed', 'blocked'] as StatusFilter[]).map((st) => {
               const active = statusFilter === st;
               const labels: Record<StatusFilter, string> = {
                 all: 'All',
                 pending: 'Pending',
                 in_progress: 'In Progress',
                 completed: 'Completed',
+                blocked: 'Blocked',
               };
               return (
                 <button
@@ -697,7 +801,7 @@ export default function Tasks() {
               gap: '16px',
             }}
           >
-            {filteredTasks.map(renderTaskCard)}
+            {orderTasksByPriority(filteredTasks, new Date()).map(renderTaskCard)}
           </div>
         ) : activeTab === 'priority' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>

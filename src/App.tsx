@@ -13,19 +13,30 @@ import Settings from './pages/Settings';
 import AIAgentsCorner from './pages/AIAgentsCorner';
 import TaskDelegation from './pages/TaskDelegation';
 
-const navigation = [
-  { label: 'Dashboard', short: 'Home', path: '/', icon: 'dashboard' },
-  { label: 'Academics', short: 'Study plan', path: '/academics', icon: 'academics' },
-  { label: 'Calendar', short: 'Calendar', path: '/calendar', icon: 'calendar' },
-  { label: 'Timetable', short: 'Timetable', path: '/timetable', icon: 'timetable' },
-  { label: 'Tasks and Assignments', short: 'Tasks', path: '/tasks', icon: 'tasks' },
-  { label: 'Delegation & Review', short: 'Delegation', path: '/delegation', icon: 'delegation' },
-  { label: 'Reminders', short: 'Reminders', path: '/reminders', icon: 'reminders' },
-  { label: 'Habit Tracker', short: 'Habits', path: '/habits', icon: 'habits' },
-  { label: 'Study Sessions', short: 'Focus', path: '/study', icon: 'study' },
-  { label: 'AI Command Centre', short: 'Agents', path: '/ai-agents', icon: 'agents' },
-  { label: 'Analytics', short: 'Insights', path: '/analytics', icon: 'analytics' },
-  { label: 'Settings', short: 'Settings', path: '/settings', icon: 'settings' },
+type NavigationLink = { label: string; short: string; path: string; icon: string };
+type NavigationGroup = { group: string; links: NavigationLink[] };
+
+const navigation: NavigationGroup[] = [
+  { group: 'Focus', links: [
+    { label: 'Today', short: 'Home', path: '/', icon: 'dashboard' },
+    { label: 'Study Sessions', short: 'Focus', path: '/study', icon: 'study' },
+  ] },
+  { group: 'Plan', links: [
+    { label: 'Calendar', short: 'Calendar', path: '/calendar', icon: 'calendar' },
+    { label: 'Timetable', short: 'Timetable', path: '/timetable', icon: 'timetable' },
+    { label: 'Tasks and Assignments', short: 'Tasks', path: '/tasks', icon: 'tasks' },
+    { label: 'Reminders', short: 'Reminders', path: '/reminders', icon: 'reminders' },
+  ] },
+  { group: 'Learn', links: [
+    { label: 'Academics', short: 'Study plan', path: '/academics', icon: 'academics' },
+    { label: 'Analytics', short: 'Insights', path: '/analytics', icon: 'analytics' },
+    { label: 'Habit Tracker', short: 'Habits', path: '/habits', icon: 'habits' },
+  ] },
+  { group: 'Workspace', links: [
+    { label: 'AI Command Centre', short: 'Agents', path: '/ai-agents', icon: 'agents' },
+    { label: 'Delegation & Review', short: 'Delegation', path: '/delegation', icon: 'delegation' },
+    { label: 'Settings', short: 'Settings', path: '/settings', icon: 'settings' },
+  ] },
 ];
 
 const iconPaths: Record<string, string[]> = {
@@ -45,17 +56,7 @@ const iconPaths: Record<string, string[]> = {
 
 function RouteIcon({ name, size = 18 }: { name: string; size?: number }) {
   return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
       {(iconPaths[name] || []).map((path) => <path key={path} d={path} />)}
     </svg>
   );
@@ -63,7 +64,19 @@ function RouteIcon({ name, size = 18 }: { name: string; size?: number }) {
 
 function Layout() {
   const location = useLocation();
-  const currentPage = navigation.find((item) => item.path === location.pathname) || navigation[0];
+  const currentPage = navigation.flatMap((section) => section.links).find((item) => item.path === location.pathname) || navigation[0].links[0];
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('ams-theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('ams-theme', theme); } catch { /* Keep the in-memory preference for this session. */ }
+  }, [theme]);
 
   return (
     <div className="app-shell">
@@ -76,19 +89,24 @@ function Layout() {
           </div>
         </div>
         <nav aria-label="Main navigation">
-          <span className="nav-section-label">YOUR WORKSPACE</span>
-          {navigation.map(({ label, short, path, icon }) => (
-            <NavLink
-              key={path}
-              to={path}
-              end={path === '/'}
-              className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
-              title={label}
-            >
-              <RouteIcon name={icon} />
-              <span className="nav-label">{label}</span>
-              <span className="nav-short">{short}</span>
-            </NavLink>
+          {navigation.map(({ group, links }) => (
+            <div className="nav-group" key={group}>
+              <span className="nav-group-label">{group}</span>
+              {links.map(({ label, short, path, icon }) => (
+                <NavLink
+                  key={path}
+                  to={path}
+                  end={path === '/'}
+                  title={label}
+                  aria-label={label}
+                  className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+                >
+                  <RouteIcon name={icon} />
+                  <span className="nav-label">{label}</span>
+                  <span className="nav-short">{short}</span>
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="sidebar-status">
@@ -104,6 +122,16 @@ function Layout() {
           </div>
           <div className="top-actions">
             <span className="local-badge"><span className="status-dot" />Local-first</span>
+            <span className="top-date">{new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}</span>
+            <button
+              type="button"
+              className="ghost"
+              title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+              onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+            >
+              {theme === 'light' ? 'Dark theme' : 'Light theme'}
+            </button>
             <button
               className="icon-button"
               type="button"
@@ -122,13 +150,13 @@ function Layout() {
             <Route path="/calendar" element={<Calendar />} />
             <Route path="/timetable" element={<Timetable />} />
             <Route path="/tasks" element={<Tasks />} />
-            <Route path="/delegation" element={<TaskDelegation />} />
             <Route path="/reminders" element={<Reminders />} />
             <Route path="/habits" element={<Habits />} />
             <Route path="/study" element={<StudySessions />} />
-            <Route path="/ai-agents" element={<AIAgentsCorner />} />
             <Route path="/analytics" element={<Analytics />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/ai-agents" element={<AIAgentsCorner />} />
+            <Route path="/delegation" element={<TaskDelegation />} />
           </Routes>
         </div>
       </main>
@@ -153,8 +181,7 @@ export default function App() {
     if (typeof window === 'undefined' || !window.ams) {
       setStatus({
         ready: false,
-        error:
-          'Electron bridge unavailable. AMS must be launched through the Electron desktop process; the database is never accessed directly by the renderer.',
+        error: 'Electron bridge unavailable. AMS must be launched through the Electron desktop process; the database is never accessed directly by the renderer.',
       });
       return;
     }

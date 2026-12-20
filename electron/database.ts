@@ -12,17 +12,17 @@ const ENTITY_COLUMNS: Record<string, string[]> = {
   units: ['subject_id', 'name', 'description', 'order_index'],
   topics: ['unit_id', 'name', 'completed', 'notes', 'order_index'],
   calendar_events: ['title', 'description', 'event_type', 'start_at', 'end_at', 'all_day', 'subject_id', 'location', 'recurrence', 'color'],
-  tasks: ['title', 'description', 'subject_id', 'due_at', 'priority', 'status', 'estimated_minutes'],
+  tasks: ['title', 'description', 'programme_id', 'semester_id', 'subject_id', 'unit_id', 'topic_id', 'due_at', 'priority', 'status', 'estimated_minutes', 'inbox', 'completed_at', 'output_reference'],
   reminders: ['title', 'message', 'scheduled_at', 'recurrence', 'until_at', 'completed', 'entity_type', 'entity_id', 'notification_id'],
   habits: ['name', 'description', 'frequency', 'target', 'color', 'active'],
   habit_entries: ['habit_id', 'entry_date', 'completed', 'count', 'notes'],
-  study_sessions: ['subject_id', 'task_id', 'title', 'started_at', 'ended_at', 'duration_minutes', 'elapsed_seconds', 'notes'],
+  study_sessions: ['subject_id', 'task_id', 'topic_id', 'title', 'started_at', 'ended_at', 'duration_minutes', 'elapsed_seconds', 'notes', 'source', 'status', 'last_resumed_at', 'paused_seconds'],
   availability: ['day_of_week', 'start_time', 'end_time', 'label', 'available'],
-  timetable_sessions: ['title', 'subject_id', 'day_of_week', 'start_time', 'end_time', 'location', 'recurrence', 'active'],
+  timetable_sessions: ['title', 'subject_id', 'task_id', 'day_of_week', 'start_time', 'end_time', 'location', 'recurrence', 'active'],
   ai_divisions: ['name', 'color', 'description', 'active'],
   ai_projects: ['name', 'division_id', 'description', 'status'],
   ai_tools: ['name', 'provider', 'model', 'category', 'access_type', 'modalities', 'capabilities', 'website', 'notes', 'availability_status'],
-  ai_agents: ['name', 'avatar', 'model_name', 'primary_division_id', 'role', 'responsibility', 'description', 'specializations', 'capabilities', 'modalities', 'current_status', 'instructions', 'notes'],
+  ai_agents: ['name', 'avatar', 'model_name', 'primary_division_id', 'role', 'responsibility', 'description', 'specializations', 'capabilities', 'modalities', 'current_status', 'instructions', 'notes', 'designation', 'characteristics', 'responsibilities', 'is_leadership'],
   ai_agent_tools: ['agent_id', 'tool_id'],
   ai_agent_projects: ['agent_id', 'project_id'],
   agent_tasks: ['agent_id', 'task_id', 'status', 'assigned_at', 'completed_at', 'notes'],
@@ -1079,13 +1079,15 @@ export class AmsDatabase {
   list(entity: string, orderBy = 'id DESC'): unknown[] {
     this.assertEntity(entity);
     const safeOrder = /^[a-zA-Z_ ,]+$/.test(orderBy) ? orderBy : 'id DESC';
-    return this.rows(entity, `SELECT * FROM ${entity} ORDER BY ${safeOrder}`);
+    const records = this.rows(entity, `SELECT * FROM ${entity} ORDER BY ${safeOrder}`);
+    return entity === 'tasks' ? records.map(row => this.decorateTask(row as Record<string, unknown>)) : records;
   }
 
   get(entity: string, id: number): unknown | undefined {
     this.assertEntity(entity);
     const primaryKey = entity === 'task_workflows' ? 'task_id' : 'id';
-    return this.rows(entity, `SELECT * FROM ${entity} WHERE ${primaryKey} = ?`, [id])[0];
+    const row = this.rows(entity, `SELECT * FROM ${entity} WHERE ${primaryKey} = ?`, [id])[0] as Record<string, unknown> | undefined;
+    return entity === 'tasks' && row ? this.decorateTask(row) : row;
   }
 
   create(entity: string, input: Record<string, unknown>): unknown {
@@ -1093,12 +1095,22 @@ export class AmsDatabase {
     this.validate(entity, input);
     const columns = ENTITY_COLUMNS[entity].filter(column => column in input);
     if (!columns.length) throw new Error('No valid fields supplied');
-    this.db.run(
-      `INSERT INTO ${entity} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
-      columns.map(column => this.normalizeValue(entity, column, input[column])),
-    );
+    this.db.run('BEGIN');
+    let createdId: number;
+    try {
+      this.db.run(
+        `INSERT INTO ${entity} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+        columns.map(column => this.normalizeValue(entity, column, input[column])),
+      );
+      createdId = Number(this.db.exec('SELECT last_insert_rowid() AS id')[0].values[0][0]);
+      if (entity === 'tasks' && Array.isArray(input.assigned_agent_ids)) this.replaceTaskAgents(createdId, input.assigned_agent_ids);
+      this.db.run('COMMIT');
+    } catch (error) {
+      this.db.run('ROLLBACK');
+      throw error;
+    }
     this.persist();
-    return this.get(entity, this.db.exec('SELECT last_insert_rowid() AS id')[0].values[0][0] as number);
+    return this.get(entity, createdId!);
   }
 
   update(entity: string, id: number, input: Record<string, unknown>): unknown {
@@ -1107,8 +1119,18 @@ export class AmsDatabase {
     if (!existing) throw new Error('Record not found');
     const normalized = { ...existing, ...input };
     this.validate(entity, normalized, id);
+    if (entity === 'tasks' && input.status !== undefined && input.status !== existing.status && this.get('task_workflows', id)) {
+      throw new Error('This task is in delegation review. Change its execution status in Delegation & Review.');
+    }
+    if (entity === 'tasks' && input.status === 'completed' && !normalized.completed_at) {
+      normalized.completed_at = new Date().toISOString();
+    }
+    if (entity === 'tasks' && input.status !== undefined && input.status !== 'completed') normalized.completed_at = null;
     const columns = ENTITY_COLUMNS[entity].filter(column => column in input);
-    if (!columns.length) throw new Error('No valid fields supplied');
+    if (entity === 'tasks' && input.status !== undefined && !columns.includes('completed_at')) columns.push('completed_at');
+    const hasAssignmentUpdate = entity === 'tasks' && Array.isArray(input.assigned_agent_ids);
+    if (!columns.length && !hasAssignmentUpdate) throw new Error('No valid fields supplied');
+    if (hasAssignmentUpdate) this.validateTaskAssignments(id, input.assigned_agent_ids as unknown[]);
     const requiredDefaults: Record<string, Record<string, unknown>> = {
       habits: { frequency: 'daily', target: 1, color: '#10b981', active: 1, name: '' },
       programmes: { name: '', status: 'active' },
@@ -1135,27 +1157,83 @@ export class AmsDatabase {
       work_sessions: { agent_id: existing.agent_id, started_at: existing.started_at, status: 'running' },
     };
     const defaults = requiredDefaults[entity] || {};
-    this.db.run(
-      `UPDATE ${entity} SET ${columns.map(column => `${column} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [...columns.map(column => {
-        const value = input[column];
-        if (['ai_divisions', 'ai_projects', 'ai_tools'].includes(entity) &&
-          (value === null || value === undefined || value === '')) {
-          if (entity === 'ai_tools' && (column === 'modalities' || column === 'capabilities')) return '';
-          return null;
-        }
-        if (value === null || value === undefined || value === '') {
-          const existingValue = existing[column];
-          if (existingValue !== null && existingValue !== undefined && existingValue !== '') {
-            return this.sqlValue(existingValue);
-          }
-          if (Object.hasOwn(defaults, column)) return this.sqlValue(defaults[column]);
-        }
-        return this.normalizeValue(entity, column, value);
-      }), id],
-    );
+    this.db.run('BEGIN');
+    try {
+      if (columns.length) {
+        this.db.run(
+          `UPDATE ${entity} SET ${columns.map(column => `${column} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          [...columns.map(column => {
+            const value = column === 'completed_at' ? normalized.completed_at : input[column];
+            if (['ai_divisions', 'ai_projects', 'ai_tools'].includes(entity) &&
+              (value === null || value === undefined || value === '')) {
+              if (entity === 'ai_tools' && (column === 'modalities' || column === 'capabilities')) return '';
+              return null;
+            }
+            if (value === null || value === undefined || value === '') {
+              const existingValue = existing[column];
+              if (existingValue !== null && existingValue !== undefined && existingValue !== '') {
+                return this.sqlValue(existingValue);
+              }
+              if (Object.hasOwn(defaults, column)) return this.sqlValue(defaults[column]);
+            }
+            return this.normalizeValue(entity, column, value);
+          }), id],
+        );
+      }
+      if (hasAssignmentUpdate) this.replaceTaskAgents(id, input.assigned_agent_ids as unknown[]);
+      this.db.run('COMMIT');
+    } catch (error) {
+      this.db.run('ROLLBACK');
+      throw error;
+    }
     this.persist();
     return this.get(entity, id);
+  }
+
+  private validateTaskAssignments(taskId: number, requested: unknown[]): number[] {
+    const ids = [...new Set(requested.map(Number))];
+    for (const agentId of ids) {
+      if (!Number.isInteger(agentId) || agentId <= 0 || !this.rows('ai_agents',
+        'SELECT id FROM ai_agents WHERE id = ? AND archived_at IS NULL', [agentId]).length) {
+        throw new Error(`Unknown or archived agent assignment: ${String(agentId)}`);
+      }
+    }
+    const workflow = this.get('task_workflows', taskId) as Record<string, unknown> | undefined;
+    if (workflow) {
+      const active = (this.rows('agent_tasks',
+        "SELECT agent_id FROM agent_tasks WHERE task_id = ? AND status IN ('assigned','working') ORDER BY agent_id", [taskId]) as Array<{ agent_id: number }>)
+        .map(row => Number(row.agent_id));
+      if (active.length !== ids.length || active.some(agentId => !ids.includes(agentId))) {
+        throw new Error('This task is in delegation review. Change its assignments in Delegation & Review so the review history stays intact.');
+      }
+    }
+    return ids;
+  }
+
+  private replaceTaskAgents(taskId: number, requested: unknown[]): void {
+    const ids = this.validateTaskAssignments(taskId, requested);
+    const active = this.rows('agent_tasks',
+      "SELECT id, agent_id FROM agent_tasks WHERE task_id = ? AND status IN ('assigned','working')", [taskId]) as Array<{ id: number; agent_id: number }>;
+    const activeIds = new Set(active.map(row => Number(row.agent_id)));
+    for (const assignment of active) {
+      if (!ids.includes(Number(assignment.agent_id))) {
+        this.db.run("UPDATE agent_tasks SET status = 'cancelled', notes = 'Removed from task assignments.', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [assignment.id]);
+      }
+    }
+    for (const agentId of ids) {
+      if (!activeIds.has(agentId)) {
+        this.db.run("INSERT INTO agent_tasks(agent_id, task_id, status, responsibility) VALUES (?, ?, 'assigned', '')", [agentId, taskId]);
+      }
+    }
+  }
+
+  private decorateTask(row: Record<string, unknown>): Record<string, unknown> {
+    const taskId = Number(row.id);
+    const actual = this.rows('study_sessions',
+      "SELECT COALESCE(SUM(CASE WHEN elapsed_seconds > 0 THEN elapsed_seconds ELSE duration_minutes * 60 END), 0) AS seconds FROM study_sessions WHERE task_id = ? AND status = 'completed'", [taskId]) as Array<{ seconds: number }>;
+    const assignments = this.rows('agent_tasks',
+      "SELECT agent_id FROM agent_tasks WHERE task_id = ? AND status IN ('assigned','working') ORDER BY agent_id", [taskId]) as Array<{ agent_id: number }>;
+    return { ...row, actual_minutes: Number(actual[0]?.seconds || 0) / 60, assigned_agent_ids: assignments.map(item => Number(item.agent_id)) };
   }
 
   delete(entity: string, id: number): void {

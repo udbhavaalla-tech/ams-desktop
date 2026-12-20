@@ -3,7 +3,7 @@ import { FormEvent, useEffect, useState, type ReactNode } from 'react';
 export type Field = {
   name: string;
   label: string;
-  type?: 'text' | 'number' | 'date' | 'datetime-local' | 'time' | 'textarea' | 'select' | 'checkbox';
+  type?: 'text' | 'number' | 'date' | 'datetime-local' | 'time' | 'textarea' | 'select' | 'multiselect' | 'checkbox';
   options?: Array<{ value: string | number; label: string }>;
   required?: boolean;
   placeholder?: string;
@@ -61,6 +61,7 @@ export function Crud({
     const values: Record<string, unknown> = {};
     for (const field of fields) {
       if (field.type === 'checkbox') values[field.name] = form.has(field.name) ? 1 : 0;
+      else if (field.type === 'multiselect') values[field.name] = form.getAll(field.name);
       else {
         const raw = form.get(field.name)?.toString() ?? '';
         if (field.type === 'number') values[field.name] = raw === '' ? null : Number(raw);
@@ -93,12 +94,13 @@ export function Crud({
 
   const [values, setValues] = useState<Record<string, unknown>>({});
   useEffect(() => setValues(initialValues(editing)), [editing, open]);
+  const changeValue = (name: string, value: unknown) => setValues(current => ({ ...current, [name]: value }));
 
   return (
     <div className="crud">
       <div className="page-heading">
         <div><h2>{title}</h2><p>{rows.length} record{rows.length === 1 ? '' : 's'}</p></div>
-        <button className="primary" onClick={() => { setEditing(null); setOpen(true); }}>+ Add {title.replace(/s$/, '')}</button>
+        <button className="primary" onClick={() => { setEditing(null); setValues(initialValues()); setOpen(true); }}>+ Add {title.replace(/s$/, '')}</button>
       </div>
       {error && <div className="error-banner">{error}</div>}
       {loading ? <div className="loading">Loading...</div> : rows.length === 0 ? (
@@ -113,7 +115,7 @@ export function Crud({
             </td>)}
             {renderExtra && <td>{renderExtra(row)}</td>}
             <td className="row-actions">
-              <button className="ghost" data-edit-id={row.id} onClick={() => { setEditing(row); setOpen(true); }}>Edit</button>
+              <button className="ghost" data-edit-id={row.id} onClick={() => { setValues(initialValues(row)); setEditing(row); setOpen(true); }}>Edit</button>
               <button className="danger" onClick={() => void remove(row)}>Delete</button>
             </td></tr>
           ))}</tbody>
@@ -126,12 +128,15 @@ export function Crud({
             <div className="form-grid">{fields.map(field => (
               <label key={field.name} className={field.type === 'textarea' ? 'span-2' : ''}>
                 <span>{field.label}</span>
-                {field.type === 'textarea' ? <textarea name={field.name} required={field.required} defaultValue={String(values[field.name] ?? '')} /> :
-                  field.type === 'select' ? <select name={field.name} required={field.required} defaultValue={String(values[field.name] ?? '')}>
+                {field.type === 'textarea' ? <textarea name={field.name} required={field.required} value={String(values[field.name] ?? '')} onChange={event => changeValue(field.name, event.target.value)} /> :
+                  field.type === 'multiselect' ? <select name={field.name} multiple value={Array.isArray(values[field.name]) ? (values[field.name] as unknown[]).map(String) : []} onChange={event => changeValue(field.name, Array.from(event.target.selectedOptions, option => option.value))}>
+                    {field.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select> :
+                  field.type === 'select' ? <select name={field.name} required={field.required} value={String(values[field.name] ?? '')} onChange={event => changeValue(field.name, event.target.value)}>
                     <option value="">Select...</option>{field.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select> :
-                  field.type === 'checkbox' ? <input name={field.name} type="checkbox" defaultChecked={Boolean(values[field.name])} /> :
-                  <input name={field.name} type={field.type || 'text'} required={field.required} placeholder={field.placeholder} defaultValue={String(values[field.name] ?? field.defaultValue ?? '')} />}
+                  field.type === 'checkbox' ? <input name={field.name} type="checkbox" checked={Boolean(values[field.name])} onChange={event => changeValue(field.name, event.target.checked ? 1 : 0)} /> :
+                  <input name={field.name} type={field.type || 'text'} required={field.required} placeholder={field.placeholder} value={String(values[field.name] ?? field.defaultValue ?? '')} onChange={event => changeValue(field.name, event.target.value)} />}
               </label>
             ))}</div>
             <div className="modal-actions"><button type="button" className="ghost" onClick={() => setOpen(false)}>Cancel</button><button className="primary" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button></div>

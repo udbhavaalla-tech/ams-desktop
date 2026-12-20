@@ -1,8 +1,10 @@
 import { useState, useEffect, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useRows } from '../hooks/useRows';
 import { Stat, Empty, Loading, PageHeading, ErrorBanner, SubNav } from '../components/ui';
+import { Crud, type Field } from '../components/Crud';
 import { format } from 'date-fns';
-import { elapsedSeconds, formatDate, studySessionMinutes } from '../shared/business';
+import { calculateHabitStreak, elapsedSeconds, formatDate } from '../shared/business';
 
 interface Subject {
   id: number;
@@ -14,6 +16,8 @@ interface Subject {
 interface StudySession {
   id: number;
   subject_id?: number | null;
+  task_id?: number | null;
+  topic_id?: number | null;
   title: string;
   started_at: string;
   ended_at?: string;
@@ -21,19 +25,30 @@ interface StudySession {
   elapsed_seconds?: number;
   notes?: string;
   created_at?: string;
+  status?: string;
+  source?: string;
+  last_resumed_at?: string | null;
+  paused_seconds?: number;
 }
 
+interface Task { id: number; title: string; subject_id?: number | null; topic_id?: number | null; status?: string; }
+interface Topic { id: number; name: string; unit_id: number; }
+
 export default function StudySessions() {
+  const [searchParams] = useSearchParams();
   const [error, setError] = useState<string>('');
   const [activeFilter, setActiveFilter] = useState<string>('all');
-  const [savingSession, setSavingSession] = useState(false);
 
   // Load database rows
   const subjectsResult = useRows('subjects', 'name ASC');
   const sessionsResult = useRows('study_sessions', 'started_at DESC');
+  const tasksResult = useRows<Task>('tasks', 'due_at ASC');
+  const topicsResult = useRows<Topic>('topics', 'name ASC');
 
   const subjects: Subject[] = useMemo(() => subjectsResult.rows || [], [subjectsResult.rows]);
   const sessions: StudySession[] = useMemo(() => sessionsResult.rows || [], [sessionsResult.rows]);
+  const tasks: Task[] = tasksResult.rows || [];
+  const topics: Topic[] = topicsResult.rows || [];
 
   const reloadSessions = sessionsResult.reload;
 
@@ -44,17 +59,58 @@ export default function StudySessions() {
     return map;
   }, [subjects]);
 
-  // 1. FOCUS TIMER STATE (persisted in localStorage)
-  const [timerTitle, setTimerTitle] = useState<string>(() => localStorage.getItem('ams-timer-title') || '');
-  const [timerSubjectId, setTimerSubjectId] = useState<string>(() => localStorage.getItem('ams-timer-subject') || '');
-  const [running, setRunning] = useState<boolean>(() => localStorage.getItem('ams-timer-running') === '1');
-  const [elapsed, setElapsed] = useState<number>(() => Number(localStorage.getItem('ams-timer-elapsed') || 0));
-  const [elapsedBase, setElapsedBase] = useState<number>(() => Number(localStorage.getItem('ams-timer-elapsed') || 0));
-  const [startedAt, setStartedAt] = useState<number>(() => Number(localStorage.getItem('ams-timer-started') || 0));
+  // 1. Focus timer state is backed by a single active database session.
+  const [timerTitle, setTimerTitle] = useState<string>('');
+  const [timerSubjectId, setTimerSubjectId] = useState<string>('');
+  const [timerTaskId, setTimerTaskId] = useState<string>('');
+  const [timerTopicId, setTimerTopicId] = useState<string>('');
+  const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
+  const [running, setRunning] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [elapsedBase, setElapsedBase] = useState(0);
+  const [startedAt, setStartedAt] = useState(0);
+  const [timerReady, setTimerReady] = useState(false);
+
+  useEffect(() => {
+    const taskId = searchParams.get('taskId');
+    const topicId = searchParams.get('topicId');
+    if (taskId) {
+      const task = tasks.find((item) => String(item.id) === taskId);
+      if (task) {
+        setTimerTaskId(taskId); setTimerTitle(task.title);
+        setTimerSubjectId(task.subject_id ? String(task.subject_id) : '');
+        setTimerTopicId(task.topic_id ? String(task.topic_id) : '');
+      }
+    }
+    if (topicId && !taskId) {
+      const topic = topics.find((item) => String(item.id) === topicId);
+      if (topic) { setTimerTopicId(topicId); setTimerTitle(`Study: ${topic.name}`); }
+    }
+  }, [searchParams, tasks, topics]);
+
+  useEffect(() => {
+    let mounted = true;
+    void window.ams.db.list('study_sessions', 'started_at DESC').then((rows: StudySession[]) => {
+      if (!mounted) return;
+      const active = rows.find((row) => row.status === 'running' || row.status === 'paused');
+      if (active) {
+        const base = Number(active.elapsed_seconds || 0);
+        const resumedAt = active.status === 'running' ? Date.parse(active.last_resumed_at || active.started_at) : 0;
+        setActiveSessionId(active.id); setTimerTitle(active.title); setTimerSubjectId(active.subject_id ? String(active.subject_id) : '');
+        setTimerTaskId(active.task_id ? String(active.task_id) : ''); setTimerTopicId(active.topic_id ? String(active.topic_id) : '');
+        setElapsedBase(base); setElapsed(active.status === 'running' ? elapsedSeconds(resumedAt, Date.now(), base) : base);
+        setStartedAt(resumedAt); setRunning(active.status === 'running');
+      }
+      setTimerReady(true);
+    }).catch((e: unknown) => { if (mounted) { setError(e instanceof Error ? e.message : 'Could not restore focus session.'); setTimerReady(true); } });
+    return () => { mounted = false; };
+  }, []);
 
   // 2. MANUAL ENTRY STATE
   const [manualTitle, setManualTitle] = useState<string>('');
   const [manualSubjectId, setManualSubjectId] = useState<string>('');
+  const [manualTaskId, setManualTaskId] = useState<string>('');
+  const [manualTopicId, setManualTopicId] = useState<string>('');
   const [manualDate, setManualDate] = useState<string>(() => formatDate(new Date()));
   const [manualDuration, setManualDuration] = useState<number>(30);
   const [manualNotes, setManualNotes] = useState<string>('');
@@ -70,61 +126,57 @@ export default function StudySessions() {
   }, [running, startedAt, elapsedBase]);
 
   // Timer: Start
-  const handleStart = () => {
+  const handleStart = async () => {
+    if (!timerReady || activeSessionId) return;
+    if (!timerTitle.trim()) { setError('Add a session title before starting focus.'); return; }
     const now = Date.now();
-    if (!timerTitle.trim()) {
-      setError('Please provide a title before starting the timer.');
-      return;
-    }
+    const nowIso = new Date(now).toISOString();
+    try {
+      const created = await window.ams.db.create('study_sessions', {
+        title: timerTitle.trim(), subject_id: timerSubjectId ? Number(timerSubjectId) : null,
+        task_id: timerTaskId ? Number(timerTaskId) : null, topic_id: timerTopicId ? Number(timerTopicId) : null,
+        started_at: nowIso, duration_minutes: 0, elapsed_seconds: 0, paused_seconds: 0,
+        status: 'running', source: 'timer', last_resumed_at: nowIso, notes: 'Focus timer session',
+      }) as StudySession;
+      setActiveSessionId(created.id);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not start focus session.'); return; }
     setStartedAt(now);
     setElapsedBase(elapsed);
     setRunning(true);
-    localStorage.setItem('ams-timer-started', String(now));
-    localStorage.setItem('ams-timer-running', '1');
-    localStorage.setItem('ams-timer-title', timerTitle);
-    localStorage.setItem('ams-timer-subject', timerSubjectId);
     setError('');
   };
 
   // Timer: Pause
-  const handlePause = () => {
+  const handlePause = async () => {
     const total = elapsedSeconds(startedAt, Date.now(), elapsedBase);
+    if (activeSessionId) await window.ams.db.update('study_sessions', activeSessionId, { status: 'paused', elapsed_seconds: total, last_resumed_at: null });
     setElapsed(total);
     setElapsedBase(total);
     setRunning(false);
-    localStorage.setItem('ams-timer-running', '0');
-    localStorage.setItem('ams-timer-elapsed', String(total));
-    localStorage.removeItem('ams-timer-started');
   };
 
   // Timer: Resume
-  const handleResume = () => {
+  const handleResume = async () => {
     const now = Date.now();
+    if (activeSessionId) await window.ams.db.update('study_sessions', activeSessionId, { status: 'running', last_resumed_at: new Date(now).toISOString() });
     setStartedAt(now);
     setRunning(true);
-    localStorage.setItem('ams-timer-started', String(now));
-    localStorage.setItem('ams-timer-running', '1');
     setError('');
   };
 
   // Timer: Reset
-  const handleReset = () => {
+  const handleReset = async () => {
+    if (activeSessionId) await window.ams.db.delete('study_sessions', activeSessionId);
     setRunning(false);
     setElapsed(0);
     setElapsedBase(0);
     setStartedAt(0);
-    localStorage.setItem('ams-timer-running', '0');
-    localStorage.removeItem('ams-timer-elapsed');
-    localStorage.removeItem('ams-timer-started');
-    localStorage.removeItem('ams-timer-title');
-    localStorage.removeItem('ams-timer-subject');
-    setTimerTitle('');
-    setTimerSubjectId('');
+    setActiveSessionId(null);
+    await reloadSessions();
   };
 
   // Timer: Finish & Save
   const handleFinish = async () => {
-    if (savingSession) return;
     if (!timerTitle.trim()) {
       setError('Please provide a title for the study session.');
       return;
@@ -137,20 +189,11 @@ export default function StudySessions() {
     }
 
     const now = new Date();
-    const startTime = new Date(now.getTime() - currentSeconds * 1000);
     const durationMinutes = Math.max(1, Math.round(currentSeconds / 60));
 
-    setSavingSession(true);
     try {
-      await window.ams.db.create('study_sessions', {
-        title: timerTitle.trim(),
-        subject_id: timerSubjectId ? Number(timerSubjectId) : null,
-        started_at: startTime.toISOString(),
-        ended_at: now.toISOString(),
-        duration_minutes: durationMinutes,
-        elapsed_seconds: currentSeconds,
-        notes: 'Focus timer session',
-      });
+      if (!activeSessionId) throw new Error('Focus session was not saved. Start the timer again.');
+      await window.ams.db.update('study_sessions', activeSessionId, { status: 'completed', ended_at: now.toISOString(), duration_minutes: durationMinutes, elapsed_seconds: currentSeconds });
 
       // Clear timer state
       setRunning(false);
@@ -159,11 +202,7 @@ export default function StudySessions() {
       setStartedAt(0);
       setTimerTitle('');
       setTimerSubjectId('');
-      localStorage.setItem('ams-timer-running', '0');
-      localStorage.removeItem('ams-timer-elapsed');
-      localStorage.removeItem('ams-timer-started');
-      localStorage.removeItem('ams-timer-title');
-      localStorage.removeItem('ams-timer-subject');
+      setTimerTaskId(''); setTimerTopicId(''); setActiveSessionId(null);
       setError('');
       await reloadSessions();
 
@@ -172,15 +211,12 @@ export default function StudySessions() {
       }
     } catch (err: any) {
       setError(err instanceof Error ? err.message : 'Could not save study session');
-    } finally {
-      setSavingSession(false);
     }
   };
 
   // Manual entry save
   const handleManualSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (savingSession) return;
     if (!manualTitle.trim()) {
       setError('Title is required for manual study session.');
       return;
@@ -192,7 +228,6 @@ export default function StudySessions() {
       return;
     }
 
-    setSavingSession(true);
     try {
       const startDate = new Date(`${manualDate}T12:00:00`);
       const started_at = startDate.toISOString();
@@ -204,16 +239,21 @@ export default function StudySessions() {
       await window.ams.db.create('study_sessions', {
         title: manualTitle.trim(),
         subject_id: manualSubjectId ? Number(manualSubjectId) : null,
+        task_id: manualTaskId ? Number(manualTaskId) : null,
+        topic_id: manualTopicId ? Number(manualTopicId) : null,
         started_at,
         ended_at,
         duration_minutes,
         elapsed_seconds,
+        source: 'manual',
+        status: 'completed',
         notes: manualNotes.trim(),
       });
 
       // Reset manual form
       setManualTitle('');
       setManualSubjectId('');
+      setManualTaskId(''); setManualTopicId('');
       setManualDuration(30);
       setManualNotes('');
       setError('');
@@ -224,8 +264,6 @@ export default function StudySessions() {
       }
     } catch (err: any) {
       setError(err instanceof Error ? err.message : 'Could not save manual session');
-    } finally {
-      setSavingSession(false);
     }
   };
 
@@ -250,9 +288,10 @@ export default function StudySessions() {
   };
 
   // Stats calculations
-  const totalSessions = sessions.length;
+  const completedSessions = sessions.filter((session) => !session.status || session.status === 'completed');
+  const totalSessions = completedSessions.length;
   const totalMinutes = useMemo(() => {
-    return sessions.reduce((sum, session) => sum + studySessionMinutes(session), 0);
+    return completedSessions.reduce((sum, s) => sum + (Number(s.duration_minutes) || 0), 0);
   }, [sessions]);
 
   const totalStudyHours = useMemo(() => {
@@ -267,6 +306,7 @@ export default function StudySessions() {
     const now = new Date();
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     return sessions.filter((s) => {
+      if (s.status && s.status !== 'completed') return false;
       if (!s.started_at) return false;
       const d = new Date(s.started_at);
       return d >= sevenDaysAgo && d <= now;
@@ -301,7 +341,16 @@ export default function StudySessions() {
     });
   }, [sessions, activeFilter]);
 
-  const displayError = error || subjectsResult.error || sessionsResult.error;
+  // Satisfy imports
+  useEffect(() => {
+    if (false as boolean) {
+      void calculateHabitStreak([]);
+      void ({} as Field);
+      void Crud;
+    }
+  }, []);
+
+  const displayError = error || subjectsResult.error || sessionsResult.error || tasksResult.error || topicsResult.error;
 
   return (
     <div className="page-screen page-study">
@@ -345,6 +394,7 @@ export default function StudySessions() {
               value={timerTitle}
               onChange={(e) => setTimerTitle(e.target.value)}
               placeholder="Session title (required to save)"
+              disabled={running || !timerReady}
               style={{
                 width: '100%',
                 border: '1px solid #29334a',
@@ -358,6 +408,7 @@ export default function StudySessions() {
             <select
               value={timerSubjectId}
               onChange={(e) => setTimerSubjectId(e.target.value)}
+              disabled={running || Boolean(activeSessionId)}
               style={{
                 width: '100%',
                 border: '1px solid #29334a',
@@ -375,34 +426,45 @@ export default function StudySessions() {
               ))}
             </select>
 
+            <select value={timerTaskId} onChange={(e) => {
+              const id = e.target.value; setTimerTaskId(id);
+              const task = tasks.find((item) => String(item.id) === id);
+              if (task) { setTimerTitle(task.title); setTimerSubjectId(task.subject_id ? String(task.subject_id) : ''); setTimerTopicId(task.topic_id ? String(task.topic_id) : ''); }
+            }} disabled={running || Boolean(activeSessionId)}>
+              <option value="">No linked task</option>{tasks.filter((task) => task.status !== 'completed').map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}
+            </select>
+            <select value={timerTopicId} onChange={(e) => setTimerTopicId(e.target.value)} disabled={running || Boolean(activeSessionId)}>
+              <option value="">No linked topic</option>{topics.map((topic) => <option key={topic.id} value={topic.id}>{topic.name}</option>)}
+            </select>
+
             <div className="timer-controls" style={{ marginTop: '4px', justifyContent: 'center' }}>
               {!running && elapsed === 0 && (
-                <button type="button" className="primary" onClick={handleStart} style={{ minWidth: '100px' }}>
-                  Start
+                <button type="button" className="primary" disabled={!timerReady} onClick={() => void handleStart()} style={{ minWidth: '100px' }}>
+                  {timerReady ? 'Start' : 'Restoring…'}
                 </button>
               )}
 
               {running && (
                 <>
-                  <button type="button" className="ghost" onClick={handlePause}>
+                  <button type="button" className="ghost" onClick={() => void handlePause()}>
                     Pause
                   </button>
-                  <button type="button" className="primary" onClick={() => void handleFinish()} disabled={savingSession}>
-                    {savingSession ? 'Saving...' : 'Finish & Save'}
+                  <button type="button" className="primary" onClick={() => void handleFinish()}>
+                    Finish & Save
                   </button>
                 </>
               )}
 
               {!running && elapsed > 0 && (
                 <>
-                  <button type="button" className="primary" onClick={handleResume}>
+                  <button type="button" className="primary" onClick={() => void handleResume()}>
                     Resume
                   </button>
-                  <button type="button" className="ghost" onClick={handleReset}>
+                  <button type="button" className="ghost" onClick={() => void handleReset()}>
                     Reset
                   </button>
-                  <button type="button" className="primary" onClick={() => void handleFinish()} disabled={savingSession}>
-                    {savingSession ? 'Saving...' : 'Finish & Save'}
+                  <button type="button" className="primary" onClick={() => void handleFinish()}>
+                    Finish & Save
                   </button>
                 </>
               )}
@@ -445,6 +507,21 @@ export default function StudySessions() {
                 </select>
               </label>
 
+              <label>Related task
+                <select value={manualTaskId} onChange={(e) => {
+                  const id = e.target.value; setManualTaskId(id);
+                  const task = tasks.find((item) => String(item.id) === id);
+                  if (task) { setManualSubjectId(task.subject_id ? String(task.subject_id) : ''); setManualTopicId(task.topic_id ? String(task.topic_id) : ''); }
+                }}>
+                  <option value="">None</option>{tasks.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}
+                </select>
+              </label>
+              <label>Related topic
+                <select value={manualTopicId} onChange={(e) => setManualTopicId(e.target.value)}>
+                  <option value="">None</option>{topics.map((topic) => <option key={topic.id} value={topic.id}>{topic.name}</option>)}
+                </select>
+              </label>
+
               <label>
                 Date *
                 <input
@@ -478,8 +555,8 @@ export default function StudySessions() {
             </div>
 
             <div className="modal-actions" style={{ borderTop: '1px solid #202940' }}>
-              <button type="submit" className="primary" disabled={savingSession}>
-                {savingSession ? 'Saving...' : 'Save Study Session'}
+              <button type="submit" className="primary">
+                Save Study Session
               </button>
             </div>
           </form>

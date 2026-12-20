@@ -6,8 +6,10 @@ import {
   analyticsFromRecords,
   calculateSyllabusCompletion,
   calculateHabitStreak,
+  executionMetrics,
   formatDate,
   studySessionMinutes,
+  timetableExecutionMetrics,
 } from '../shared/business';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, PieChart, Pie, Cell, LineChart, Line } from 'recharts';
 
@@ -22,6 +24,7 @@ interface StudySessionRow {
   elapsed_seconds: number;
   notes: string | null;
   created_at: string;
+  status?: string;
 }
 
 interface TaskRow {
@@ -31,8 +34,10 @@ interface TaskRow {
   subject_id: number | null;
   due_at: string | null;
   priority: 'low' | 'medium' | 'high';
-  status: 'pending' | 'in_progress' | 'completed';
+  status: 'pending' | 'in_progress' | 'completed' | 'blocked';
   estimated_minutes: number;
+  actual_minutes?: number;
+  completed_at?: string | null;
   created_at: string;
 }
 
@@ -86,6 +91,7 @@ interface TimetableSessionRow {
   id: number;
   title: string;
   subject_id: number | null;
+  task_id?: number | null;
   day_of_week: number;
   start_time: string;
   end_time: string;
@@ -154,6 +160,8 @@ export default function Analytics() {
   const habits = (habitsQuery.rows as HabitRow[]) || [];
   const habitEntries = (habitEntriesQuery.rows as HabitEntryRow[]) || [];
   const timetableSessions = (timetableSessionsQuery.rows as TimetableSessionRow[]) || [];
+
+  const execution = useMemo(() => executionMetrics(tasks, sessions), [tasks, sessions]);
 
   // Summary analytics from business logic
   const analyticsSummary = useMemo(() => {
@@ -382,26 +390,7 @@ export default function Analytics() {
 
   // 8. Planned vs Completed sessions
   const plannedVsCompleted = useMemo(() => {
-    const plannedCount = timetableSessions.filter(ts => ts.active !== 0).length;
-    const now = new Date();
-    const currentWeekStart = startOfWeek(now, { weekStartsOn: 1 });
-    const currentWeekEnd = endOfWeek(now, { weekStartsOn: 1 });
-
-    const completedThisWeek = sessions.filter(session => {
-      const sDate = safeParseDate(session.started_at);
-      if (!sDate) return false;
-      const isCurrentOrAfterStart = isAfter(sDate, currentWeekStart) || sDate.getTime() === currentWeekStart.getTime();
-      const isCurrentOrBeforeEnd = isBefore(sDate, currentWeekEnd) || sDate.getTime() === currentWeekEnd.getTime();
-      return isCurrentOrAfterStart && isCurrentOrBeforeEnd;
-    }).length;
-
-    const completionRate = plannedCount > 0 ? Math.round((completedThisWeek / plannedCount) * 100) : 0;
-
-    return {
-      plannedCount,
-      completedThisWeek,
-      completionRate,
-    };
+    return timetableExecutionMetrics(timetableSessions, sessions);
   }, [timetableSessions, sessions]);
 
   if (isLoading) {
@@ -422,6 +411,29 @@ export default function Analytics() {
       {errorMessage && <ErrorBanner message={errorMessage} />}
 
       <SubNav tabs={TABS} active={activeTab} onChange={setActiveTab} />
+
+      {showStudy && <section className="panel" style={{ margin: '16px 0', padding: '18px 20px' }}>
+        <div className="panel-heading"><div><h3>Execution consistency</h3><small>Based on completed task records and saved study sessions</small></div></div>
+        <div className="stats-grid">
+          <Stat label="Tasks completed today" value={execution.completedToday} />
+          <Stat label="Tasks completed this week" value={execution.completedThisWeek} />
+          <Stat label="Study minutes today" value={execution.studyMinutesToday} suffix="min" />
+          <Stat label="Study days this week" value={execution.studyDaysThisWeek} suffix="days" />
+        </div>
+        {execution.estimatedVsActual.length > 0 && <div style={{ marginTop: 20 }}>
+          <h4>Planned vs logged minutes</h4>
+          <ResponsiveContainer width="100%" height={250}>
+            <BarChart data={execution.estimatedVsActual.slice(0, 12)} margin={{ top: 8, right: 12, left: 0, bottom: 40 }}>
+              <CartesianGrid stroke="#26324d" strokeDasharray="3 3" />
+              <XAxis dataKey="title" stroke="#94a3b8" tick={{ fill: '#94a3b8', fontSize: 10 }} angle={-20} textAnchor="end" interval={0} />
+              <YAxis stroke="#94a3b8" unit="m" />
+              <Tooltip formatter={(value: number) => [`${value} min`]} />
+              <Bar dataKey="estimatedMinutes" name="Planned" fill="#60a5fa" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="actualMinutes" name="Logged" fill="#34d399" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>}
+      </section>}
 
       {/* 1. Overview Stats Cards */}
       <div className="stats-grid">
@@ -458,7 +470,7 @@ export default function Analytics() {
               <strong>{plannedVsCompleted.plannedCount}</strong>
             </div>
             <div className="stat-card" style={{ background: '#0c1222' }}>
-              <span>Completed sessions (This week)</span>
+              <span>Matched completed sessions (This week)</span>
               <strong>{plannedVsCompleted.completedThisWeek}</strong>
             </div>
             <div style={{ padding: '10px 14px', border: '1px solid #202940', borderRadius: '10px', background: '#0e1526' }}>
@@ -478,8 +490,11 @@ export default function Analytics() {
               <p style={{ margin: '8px 0 0', fontSize: '11px', color: '#7f8aa3' }}>
                 {plannedVsCompleted.plannedCount === 0
                   ? 'No recurring timetable sessions scheduled.'
-                  : `${plannedVsCompleted.completedThisWeek} of ${plannedVsCompleted.plannedCount} planned sessions finished this week.`}
+                  : `${plannedVsCompleted.completedThisWeek} of ${plannedVsCompleted.plannedCount} scheduled occurrences matched saved completed sessions this week. Matching uses the linked task, or the subject when no task is linked.`}
               </p>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px', fontSize: '11px', color: '#7f8aa3' }}>
+                <span>Planned {plannedVsCompleted.plannedMinutes} min</span><span>Logged {plannedVsCompleted.actualMinutes} min</span>
+              </div>
             </div>
           </div>
         </section>

@@ -38,7 +38,7 @@ async function main() {
     const entities = ["programmes","semesters","subjects","units","topics","calendar_events","timetable_sessions","tasks","reminders","habits","habit_entries","study_sessions","availability"];
     const records = {};
     for (const entity of entities) records[entity] = (await window.ams.db.list(entity)).length;
-    const routes = ["/","/academics","/calendar","/timetable","/tasks","/reminders","/habits","/study","/analytics","/settings"];
+    const routes = ["/","/academics","/calendar","/timetable","/tasks","/reminders","/habits","/study","/analytics","/settings","/ai-agents"];
     const routeChecks = [];
     for (const route of routes) {
       location.hash = route;
