@@ -313,7 +313,7 @@ export default function Academics(): JSX.Element {
   ];
 
   return (
-    <div className="page-container" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="page-screen page-academics page-container" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
       <PageHeading
         title="Academic Hierarchy & Curriculum"
         subtitle="Manage programmes, semesters, subjects, units, and track topic completion"
@@ -323,6 +323,7 @@ export default function Academics(): JSX.Element {
 
       {/* 1. Sub-navigation Tabs */}
       <div
+        className="academic-tabs"
         style={{
           display: 'flex',
           gap: '8px',
@@ -337,6 +338,7 @@ export default function Academics(): JSX.Element {
             <button
               key={tab.key}
               type="button"
+              className={isActive ? 'academic-tab active' : 'academic-tab'}
               onClick={() => setActiveTab(tab.key)}
               style={{
                 display: 'flex',
@@ -384,6 +386,7 @@ export default function Academics(): JSX.Element {
 
           {/* Requirement 6: Programme-level progress at bottom of Programmes view */}
           <div
+            className="academic-progress-panel"
             style={{
               background: '#0d1324',
               border: '1px solid rgba(255, 255, 255, 0.08)',
@@ -411,6 +414,7 @@ export default function Academics(): JSX.Element {
                   ({ programme, semestersCount, subjectsCount, unitsCount, totalTopics, completedTopics, percentage }) => (
                     <div
                       key={programme.id}
+                      className="academic-progress-card"
                       style={{
                         background: '#101626',
                         border: '1px solid rgba(255, 255, 255, 0.06)',

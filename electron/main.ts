@@ -65,9 +65,9 @@ async function createWindow(): Promise<void> {
   win = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 1020,
-    minHeight: 700,
-    backgroundColor: '#0b1020',
+    minWidth: 720,
+    minHeight: 640,
+    backgroundColor: '#0a1119',
     titleBarStyle: 'hiddenInset',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

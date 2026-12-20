@@ -304,7 +304,7 @@ export default function StudySessions() {
   const displayError = error || subjectsResult.error || sessionsResult.error;
 
   return (
-    <div>
+    <div className="page-screen page-study">
       <PageHeading
         title="Study Sessions"
         subtitle="Focus timer, manual session logging, and study productivity tracking"

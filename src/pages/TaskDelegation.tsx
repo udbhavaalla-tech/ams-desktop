@@ -342,7 +342,7 @@ export default function TaskDelegation() {
   const lanes: ExecutionStatus[] = ['inbox', 'planned', 'assigned', 'in_progress', 'waiting', 'blocked', 'completed', 'cancelled'];
 
   return (
-    <div className="delegation-page">
+    <div className="page-screen page-delegation delegation-page">
       <PageHeading title="Task Delegation & Review" description="Assign work, retain its history, and keep Director approval distinct from agent completion.">
         <button className="primary" onClick={() => openEditor()}>+ New delegated task</button>
       </PageHeading>

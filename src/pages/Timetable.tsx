@@ -232,7 +232,7 @@ export default function Timetable(): JSX.Element {
   const anyError = errorSessions || errorAvailabilities;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+    <div className="page-screen page-timetable" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
       <PageHeading title="Timetable" subtitle="Weekly schedule, availability, and conflict detection">
         <button
           className={showManager ? 'primary' : 'ghost'}

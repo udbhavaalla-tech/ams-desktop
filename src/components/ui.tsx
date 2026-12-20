@@ -11,7 +11,7 @@ export function Stat({ label, value, accent, suffix }: { label: string; value: n
 
 export function Empty({ text, message, compact }: { text?: string; message?: string; compact?: boolean }) {
   return (
-    <div className={compact ? 'empty compact' : 'empty-state'}>
+    <div className={compact ? 'empty compact' : 'empty-state'} role="status">
       <div className="empty-icon">◇</div>
       <p>{text || message || 'No records found'}</p>
     </div>
@@ -21,16 +21,16 @@ export function Empty({ text, message, compact }: { text?: string; message?: str
 export function ErrorBanner({ message, error }: { message?: string; error?: string }) {
   const content = message || error;
   if (!content) return null;
-  return <div className="error-banner">{content}</div>;
+  return <div className="error-banner" role="alert">{content}</div>;
 }
 
 export function SuccessBanner({ message }: { message: string }) {
   if (!message) return null;
-  return <div className="success-banner">{message}</div>;
+  return <div className="success-banner" role="status">{message}</div>;
 }
 
 export function Loading({ text }: { text?: string }) {
-  return <div className="loading">{text || 'Loading...'}</div>;
+  return <div className="loading" role="status" aria-live="polite">{text || 'Loading...'}</div>;
 }
 
 export function PageHeading({
@@ -45,13 +45,13 @@ export function PageHeading({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="page-heading">
-      <div>
+    <header className="page-heading">
+      <div className="page-heading-copy">
         <h1>{title}</h1>
         {(subtitle || description) && <p>{subtitle || description}</p>}
       </div>
-      {children}
-    </div>
+      {children && <div className="page-heading-actions">{children}</div>}
+    </header>
   );
 }
 
@@ -75,12 +75,15 @@ export function SubNav({
   const handler = onChange || onTabChange || (() => {});
 
   return (
-    <div className="subnav">
+    <div className="subnav" role="tablist">
       {list.map((tab) => {
         const key = tab.key || tab.id || '';
         return (
           <button
             key={key}
+            type="button"
+            role="tab"
+            aria-selected={current === key}
             className={current === key ? 'active' : ''}
             onClick={() => handler(key)}
           >
@@ -97,9 +100,9 @@ export function SubNav({
 
 export function SegmentedControl({ options, value, onChange }: { options: string[]; value: string; onChange: (v: string) => void }) {
   return (
-    <div className="segmented">
+    <div className="segmented" role="group" aria-label="View options">
       {options.map(opt => (
-        <button key={opt} className={value === opt ? 'active' : ''} onClick={() => onChange(opt)}>
+        <button key={opt} type="button" aria-pressed={value === opt} className={value === opt ? 'active' : ''} onClick={() => onChange(opt)}>
           {opt}
         </button>
       ))}

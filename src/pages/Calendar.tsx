@@ -395,7 +395,7 @@ export default function Calendar(): JSX.Element {
   const isLoading = loadingEvents || loadingTasks || loadingSessions;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+    <div className="page-screen page-calendar" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
       <PageHeading title="Calendar" subtitle="Schedule, exams, deadlines, and study sessions">
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <SegmentedControl

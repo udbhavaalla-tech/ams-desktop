@@ -487,7 +487,7 @@ export default function AIAgentsCorner() {
   ];
 
   return (
-    <div className="ai-command-centre">
+    <div className="page-screen page-ai ai-command-centre">
       <PageHeading title="AI Agent Command Centre" subtitle="Manage agent identities, tools, assignments and activity stored in this AMS database.">
         {tab === 'agents' && <button className="primary" onClick={() => setEditing(null)}>+ Register agent</button>}
       </PageHeading>

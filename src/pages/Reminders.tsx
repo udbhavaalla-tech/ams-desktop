@@ -240,7 +240,7 @@ export default function Reminders() {
   );
 
   return (
-    <div className="page-container" style={{ padding: '24px', maxWidth: '1280px', margin: '0 auto', color: '#e5e7eb' }}>
+    <div className="page-screen page-reminders page-container" style={{ padding: '24px', maxWidth: '1280px', margin: '0 auto', color: '#e5e7eb' }}>
       {/* Page Heading */}
       <PageHeading
         title="Reminders"
@@ -258,6 +258,7 @@ export default function Reminders() {
 
       {actionSuccess && (
         <div
+          className="reminder-alert"
           style={{
             background: 'rgba(16, 185, 129, 0.15)',
             border: '1px solid rgba(16, 185, 129, 0.3)',
@@ -299,6 +300,7 @@ export default function Reminders() {
 
       {/* 5. Notification Info Panel */}
       <div
+        className="reminder-info"
         style={{
           background: '#101626',
           border: '1px solid #1f293d',

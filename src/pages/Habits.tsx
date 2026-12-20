@@ -249,7 +249,7 @@ export default function Habits() {
   ];
 
   return (
-    <div>
+    <div className="page-screen page-habits">
       <PageHeading
         title="Habit Tracker"
         subtitle="Build consistency, track daily routines, and maintain active streaks"

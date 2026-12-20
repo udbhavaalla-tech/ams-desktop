@@ -337,7 +337,7 @@ export default function Dashboard(): JSX.Element {
   }
 
   return (
-    <div className="page-container" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+    <div className="page-screen page-dashboard page-container" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
       <PageHeading title="Academic Dashboard" subtitle="Overview of your programmes, subjects, tasks, and daily schedule" />
 
       {primaryError && <ErrorBanner error={primaryError} />}
@@ -359,9 +359,10 @@ export default function Dashboard(): JSX.Element {
       </div>
 
       {/* Main Panels Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '20px' }}>
+      <div className="dashboard-panels" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '20px' }}>
         {/* Panel 3: Today's Schedule */}
         <div
+          className="dashboard-panel"
           style={{
             background: '#0d1324',
             border: '1px solid rgba(255, 255, 255, 0.08)',
@@ -425,6 +426,7 @@ export default function Dashboard(): JSX.Element {
 
         {/* Panel 4: Upcoming Tasks */}
         <div
+          className="dashboard-panel"
           style={{
             background: '#0d1324',
             border: '1px solid rgba(255, 255, 255, 0.08)',
@@ -519,6 +521,7 @@ export default function Dashboard(): JSX.Element {
 
         {/* Panel 5: Upcoming Calendar Events */}
         <div
+          className="dashboard-panel"
           style={{
             background: '#0d1324',
             border: '1px solid rgba(255, 255, 255, 0.08)',
@@ -586,6 +589,7 @@ export default function Dashboard(): JSX.Element {
 
         {/* Panel 6: Subject Progress */}
         <div
+          className="dashboard-panel"
           style={{
             background: '#0d1324',
             border: '1px solid rgba(255, 255, 255, 0.08)',
@@ -647,6 +651,7 @@ export default function Dashboard(): JSX.Element {
 
       {/* Panel 7: Recent Activity Panel (Last 5 study sessions) */}
       <div
+        className="dashboard-panel"
         style={{
           background: '#0d1324',
           border: '1px solid rgba(255, 255, 255, 0.08)',

@@ -413,7 +413,7 @@ export default function Analytics() {
   const showHabits = activeTab === 'all' || activeTab === 'habits';
 
   return (
-    <div>
+    <div className="page-screen page-analytics">
       <PageHeading
         title="Analytics & Insights"
         subtitle="Comprehensive performance analysis from local academic records"

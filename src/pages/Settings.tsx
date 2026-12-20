@@ -106,7 +106,7 @@ export default function Settings() {
   ];
 
   return (
-    <div>
+    <div className="page-screen page-settings">
       <PageHeading
         title="Settings & Maintenance"
         subtitle="Configure application preferences, local database backups, and data inspection"

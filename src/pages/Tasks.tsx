@@ -298,8 +298,18 @@ export default function Tasks() {
 
     return (
       <div
+        className="task-card"
+        role="button"
+        tabIndex={0}
+        aria-label={`Open task ${task.title}`}
         key={task.id}
         onClick={() => handleCardClick(task.id)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            handleCardClick(task.id);
+          }
+        }}
         style={{
           background: '#0d1324',
           border: selectedTaskId === task.id ? '1px solid #6366f1' : '1px solid #1f293d',
@@ -400,6 +410,7 @@ export default function Tasks() {
         </div>
 
         <div
+          className="task-filter-panel"
           style={{
             marginTop: 'auto',
             paddingTop: '10px',
@@ -442,7 +453,7 @@ export default function Tasks() {
   };
 
   return (
-    <div className="page-container" style={{ padding: '24px', maxWidth: '1280px', margin: '0 auto', color: '#e5e7eb' }}>
+    <div className="page-screen page-tasks page-container" style={{ padding: '24px', maxWidth: '1280px', margin: '0 auto', color: '#e5e7eb' }}>
       {/* Page Heading */}
       <PageHeading
         title="Tasks"
@@ -497,6 +508,7 @@ export default function Tasks() {
           </span>
           <input
             type="text"
+            aria-label="Search tasks by title or description"
             placeholder="Search tasks by title or description..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -517,6 +529,7 @@ export default function Tasks() {
           />
           {search && (
             <button
+              type="button"
               onClick={() => setSearch('')}
               style={{
                 position: 'absolute',
@@ -561,6 +574,9 @@ export default function Tasks() {
               return (
                 <button
                   key={st}
+                  type="button"
+                  className={active ? 'task-filter-chip active' : 'task-filter-chip'}
+                  aria-pressed={active}
                   onClick={() => setStatusFilter(st)}
                   style={{
                     padding: '6px 14px',
@@ -594,6 +610,9 @@ export default function Tasks() {
               return (
                 <button
                   key={pr}
+                  type="button"
+                  className={active ? 'task-filter-chip active' : 'task-filter-chip'}
+                  aria-pressed={active}
                   onClick={() => setPriorityFilter(pr)}
                   style={{
                     padding: '6px 14px',
