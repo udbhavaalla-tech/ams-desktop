@@ -12,5 +12,5 @@
 - Reuse `src/shared/business.ts` for recurrence and metrics, `src/shared/studyPlanner.ts` for allocation, `electron/database.ts` for persistence, `useRows` for screen data and named preload methods for writes.
 - Migration 9 adds the plan table and indexes without rewriting existing academic records. Writes replace only unlocked sessions within the reviewed window in one transaction. Manual adjustments are protected.
 - Vitest covers pure calculations and disposable SQL.js databases; the Windows workflow runs lint, tests and renderer build. Baseline: 35 tests, lint and renderer build passed.
-- Risks: existing SQL.js exports the full database on write; local availability must be configured; calendar entries without an end block the rest of the day. Planner does not yet consider revision due dates or exam readiness. Windows packaging and backup round trip remain unverified.
+- Risks: existing SQL.js exports the full database on write; local availability must be configured; calendar entries without an end block the rest of the day. Planner does not yet consider revision due dates or exam readiness. The backup round trip remains unverified.
 - Next objective: implement persistent topic revision records and scheduling, then exam readiness and planner integration. Keep milestone 1 open until all acceptance criteria pass.

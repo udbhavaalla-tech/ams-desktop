@@ -62,3 +62,10 @@
 - Verification: lint, renderer build and 39 tests passed, including allocation, conflict rejection, persistence and restart with a disposable database. Added an entity allowlist check to `db.get` and conservative handling of legacy timetable rows without dates. The build warns about bundle size.
 - Decision: use explicit availability and deterministic weights; keep fixed commitments and locked sessions intact. Expired planned sessions become missed on save and can be rescheduled from remaining task time.
 - Milestone 1 remains open. Next: implement topic revision history and interval scheduling, followed by examination readiness and integration. Verify the latest planner screen in Electron and complete Windows packaging and backup/restore checks before release.
+
+## 2026-12-22 — Windows package and desktop shortcut
+
+- Built the Windows x64 NSIS installer, portable executable and unpacked application with `npm.cmd run build`.
+- Inspected `app.asar` and confirmed the planner IPC and renderer are included. Signing was skipped because no certificate was configured.
+- Updated the existing local desktop shortcut to the new unpacked build and backed up the previous shortcut. No production database was opened during packaging.
+- Commit `9b7f6a3` was pushed to the development branch. Milestone 1 remains in progress; backup/restore and interactive planner verification remain open.
