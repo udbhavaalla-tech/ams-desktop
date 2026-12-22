@@ -326,6 +326,18 @@ export const migrations: Array<[number, string, string]> = [
   [8, 'study_topic_index', `
     CREATE INDEX IF NOT EXISTS idx_study_topic ON study_sessions(topic_id);
   `],
+  [9, 'adaptive_study_plans', `
+    CREATE TABLE IF NOT EXISTS planned_study_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      start_at TEXT NOT NULL, end_at TEXT NOT NULL,
+      locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1)),
+      status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned','completed','missed','cancelled')),
+      reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_planned_study_start ON planned_study_sessions(start_at);
+    CREATE INDEX IF NOT EXISTS idx_planned_study_task ON planned_study_sessions(task_id, status);
+  `],
 ];
 
 export interface AIAgentPresetMember {

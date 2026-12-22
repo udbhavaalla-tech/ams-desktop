@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useRows } from '../hooks/useRows';
 import { Empty, Loading, PageHeading, ErrorBanner, SegmentedControl } from '../components/ui';
 import { Crud, type Field } from '../components/Crud';
-import { expandTimetableOccurrences, type TimetableCalendarRow, type TimetableCalendarSubject } from '../shared/business';
+import { expandCalendarEventOccurrences, expandTimetableOccurrences, type TimetableCalendarRow, type TimetableCalendarSubject } from '../shared/business';
 import {
   format,
   addDays,
@@ -156,14 +156,29 @@ export default function Calendar(): JSX.Element {
   // Combine calendar_events, tasks (where due_at is set), and study_sessions into a unified list
   const unifiedItems = useMemo<UnifiedItem[]>(() => {
     const items: UnifiedItem[] = [];
+    const timetableStart = viewMode === 'day'
+      ? startOfDay(selectedDate)
+      : viewMode === 'week'
+        ? startOfWeek(currentDate, { weekStartsOn: 0 })
+        : viewMode === 'agenda'
+          ? startOfDay(currentDate)
+          : startOfWeek(startOfMonth(currentDate), { weekStartsOn: 0 });
+    const timetableEnd = viewMode === 'day'
+      ? endOfDay(selectedDate)
+      : viewMode === 'week'
+        ? endOfDay(addDays(timetableStart, 6))
+        : viewMode === 'agenda'
+          ? endOfDay(addDays(currentDate, 365))
+          : endOfDay(addDays(timetableStart, 41));
 
     // 1. Calendar Events (shown normally)
     calendarEvents.forEach((ev: CalendarEvent) => {
-      const parsedStart = parseDateSafe(ev.start_at);
-      if (!parsedStart) return;
-      const parsedEnd = parseDateSafe(ev.end_at);
+      const originalStart = parseDateSafe(ev.start_at);
+      if (!originalStart) return;
+      const recurring = ['daily', 'weekly', 'monthly'].includes(ev.recurrence || 'none');
       const isAllDay = Boolean(ev.all_day);
       const subject = ev.subject_id ? subjectMap.get(ev.subject_id) : undefined;
+      expandCalendarEventOccurrences(ev, recurring ? timetableStart : originalStart, recurring ? timetableEnd : originalStart).forEach(({ id, date: parsedStart, endDate: parsedEnd }) => {
 
       let timeLabel = 'All Day';
       if (!isAllDay) {
@@ -175,7 +190,7 @@ export default function Calendar(): JSX.Element {
       }
 
       items.push({
-        id: `cal-${ev.id}`,
+        id,
         rawId: ev.id,
         title: ev.title,
         displayTitle: ev.title,
@@ -189,6 +204,7 @@ export default function Calendar(): JSX.Element {
         location: ev.location,
         description: ev.description,
         subjectName: subject?.name,
+      });
       });
     });
 
@@ -271,20 +287,6 @@ export default function Calendar(): JSX.Element {
       code: subject.code,
       color: subject.color,
     }));
-    const timetableStart = viewMode === 'day'
-      ? startOfDay(selectedDate)
-      : viewMode === 'week'
-        ? startOfWeek(currentDate, { weekStartsOn: 0 })
-        : viewMode === 'agenda'
-          ? startOfDay(currentDate)
-          : startOfWeek(startOfMonth(currentDate), { weekStartsOn: 0 });
-    const timetableEnd = viewMode === 'day'
-      ? endOfDay(selectedDate)
-      : viewMode === 'week'
-        ? endOfDay(addDays(timetableStart, 6))
-        : viewMode === 'agenda'
-          ? endOfDay(addDays(currentDate, 365))
-          : endOfDay(addDays(timetableStart, 41));
     expandTimetableOccurrences(
       timetableSessions,
       timetableSubjects,

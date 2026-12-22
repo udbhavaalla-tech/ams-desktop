@@ -1,4 +1,41 @@
+import { addDays, addMonths, differenceInCalendarDays, differenceInCalendarMonths, parseISO } from 'date-fns';
+
 export type TimeRange = { start: string; end: string };
+
+export interface CalendarRecurrenceRow {
+  id: number | string;
+  start_at: string;
+  end_at?: string | null;
+  recurrence?: string | null;
+}
+
+/** Expand a series only inside the visible range, keeping occurrences out of the database. */
+export function expandCalendarEventOccurrences(event: CalendarRecurrenceRow, rangeStart: Date, rangeEnd: Date) {
+  const start = parseISO(event.start_at.replace(' ', 'T'));
+  const end = event.end_at ? parseISO(event.end_at.replace(' ', 'T')) : null;
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(rangeStart.getTime()) ||
+    !Number.isFinite(rangeEnd.getTime()) || rangeEnd < rangeStart) return [];
+  const duration = end && Number.isFinite(end.getTime()) ? end.getTime() - start.getTime() : null;
+  const recurrence = event.recurrence;
+  const recurring = recurrence === 'daily' || recurrence === 'weekly' || recurrence === 'monthly';
+  const step = recurrence === 'weekly' ? 7 : 1;
+  let index = !recurring ? 0 : recurrence === 'monthly'
+    ? Math.max(0, differenceInCalendarMonths(rangeStart, start) - 1)
+    : Math.max(0, Math.floor(differenceInCalendarDays(rangeStart, start) / step) - 1);
+  const result: Array<{ id: string; date: Date; endDate?: Date }> = [];
+  for (;;) {
+    const date = recurrence === 'monthly' ? addMonths(start, index) : addDays(start, index * step);
+    if (!Number.isFinite(date.getTime()) || date > rangeEnd) break;
+    if (date >= rangeStart) result.push({
+      id: `cal-${event.id}-${formatDate(date)}`,
+      date,
+      endDate: duration === null ? undefined : new Date(date.getTime() + duration),
+    });
+    if (!recurring) break;
+    index += 1;
+  }
+  return result;
+}
 
 export function timeToMinutes(value: string): number {
   const [hours, minutes] = value.split(':').map(Number);

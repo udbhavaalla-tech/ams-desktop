@@ -97,6 +97,9 @@ function registerIpc(): void {
   ipcMain.handle('db:create', (_event, entity: string, input: Record<string, unknown>) => requireDatabase().create(entity, input));
   ipcMain.handle('db:update', (_event, entity: string, id: number, input: Record<string, unknown>) => requireDatabase().update(entity, id, input));
   ipcMain.handle('db:delete', (_event, entity: string, id: number) => requireDatabase().delete(entity, id));
+  ipcMain.handle('planner:preview', (_event, start: string, end: string) => requireDatabase().previewStudyPlan(start, end));
+  ipcMain.handle('planner:save', (_event, start: string, end: string, plans: import('../src/shared/studyPlanner').PlannedStudy[]) => requireDatabase().saveStudyPlan(start, end, plans));
+  ipcMain.handle('planner:mark', (_event, id: number, status: string) => requireDatabase().markStudyPlan(id, status));
   ipcMain.handle('db:save-agent', (_event, id: number | undefined, input: Record<string, unknown>, toolIds: number[], projectIds: number[]) =>
     requireDatabase().saveAgent(id, input, toolIds, projectIds));
   ipcMain.handle('db:archive-agent', (_event, id: number) => requireDatabase().archiveAgent(id));
@@ -108,7 +111,6 @@ function registerIpc(): void {
     requireDatabase().submitTask(taskId, assignmentId, output, notes));
   ipcMain.handle('task:review', (_event, taskId: number, decision: string, feedback: string, reviewer?: string) =>
     requireDatabase().reviewTask(taskId, decision, feedback, reviewer));
-  ipcMain.handle('db:query', (_event, sql: string, params?: unknown[]) => requireDatabase().custom(sql, params));
   ipcMain.handle('backup:create', async () => {
     const result = await dialog.showSaveDialog(win!, {
       defaultPath: `ams-backup-${new Date().toISOString().slice(0, 10)}.sqlite`,

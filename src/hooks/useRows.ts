@@ -25,29 +25,3 @@ export function useRows<T = any>(entity: string, orderBy?: string) {
 
   return { rows, loading, error, reload };
 }
-
-/** Run a read-only analytical query. */
-export function useQuery<T = any>(sql: string, params: unknown[] = []) {
-  const [rows, setRows] = useState<T[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const reload = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const data = await window.ams.db.query(sql, params);
-      setRows(data as T[]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Query failed');
-    } finally {
-      setLoading(false);
-    }
-  }, [sql, ...params]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  return { rows, loading, error, reload };
-}

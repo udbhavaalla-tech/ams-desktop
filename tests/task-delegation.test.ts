@@ -1,3 +1,4 @@
+import { queryTestDatabase } from "./database-test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -56,17 +57,17 @@ describe('task delegation and Director review', () => {
   }
 
   it('migrates delegation, submissions, reviews and timeline tables on a disposable DB', async () => {
-    const migrations = await database.custom('SELECT id, name FROM schema_migrations ORDER BY id') as Array<Record<string, unknown>>;
+    const migrations = await queryTestDatabase(database, 'SELECT id, name FROM schema_migrations ORDER BY id') as Array<Record<string, unknown>>;
     expect(migrations.some(item => Number(item.id) === 6 && item.name === 'task_delegation_and_director_review')).toBe(true);
     for (const table of ['task_workflows', 'task_tools', 'task_submissions', 'task_reviews', 'task_activity']) {
-      expect((await database.custom(
+      expect((await queryTestDatabase(database,
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
         [table],
       ))).toHaveLength(1);
     }
-    const columns = await database.custom("SELECT name FROM pragma_table_info('agent_tasks')");
+    const columns = await queryTestDatabase(database, "SELECT name FROM pragma_table_info('agent_tasks')");
     expect(columns.some((column: any) => column.name === 'responsibility')).toBe(true);
-    const workflowColumns = await database.custom("SELECT name FROM pragma_table_info('task_workflows')");
+    const workflowColumns = await queryTestDatabase(database, "SELECT name FROM pragma_table_info('task_workflows')");
     expect(workflowColumns.some((column: any) => column.name === 'notes')).toBe(true);
   });
 

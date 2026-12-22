@@ -4,6 +4,7 @@ import { app } from 'electron';
 import initSqlJs, { Database, SqlJsStatic, type SqlValue } from 'sql.js';
 import { migrations, initialAcademicProfilePreset } from '../src/shared/schema';
 import { findTimetableConflict, studyTopicMatchesSubject } from '../src/shared/business';
+import { generateStudyPlan, replaceablePlan, validateStudyPlan, type PlannerData, type PlannedStudy } from '../src/shared/studyPlanner';
 
 const ENTITY_COLUMNS: Record<string, string[]> = {
   programmes: ['name', 'code', 'description', 'start_date', 'end_date', 'status'],
@@ -17,6 +18,7 @@ const ENTITY_COLUMNS: Record<string, string[]> = {
   habits: ['name', 'description', 'frequency', 'target', 'color', 'active'],
   habit_entries: ['habit_id', 'entry_date', 'completed', 'count', 'notes'],
   study_sessions: ['subject_id', 'task_id', 'topic_id', 'title', 'started_at', 'ended_at', 'duration_minutes', 'elapsed_seconds', 'notes', 'source', 'status', 'last_resumed_at', 'paused_seconds'],
+  planned_study_sessions: [],
   availability: ['day_of_week', 'start_time', 'end_time', 'label', 'available'],
   timetable_sessions: ['title', 'subject_id', 'task_id', 'day_of_week', 'start_time', 'end_time', 'location', 'recurrence', 'active'],
   ai_divisions: ['name', 'color', 'description', 'active'],
@@ -1083,7 +1085,56 @@ export class AmsDatabase {
     return entity === 'tasks' ? records.map(row => this.decorateTask(row as Record<string, unknown>)) : records;
   }
 
+  private plannerData(): PlannerData {
+    return {
+      tasks: this.list('tasks') as PlannerData['tasks'],
+      availability: this.list('availability') as PlannerData['availability'],
+      timetable: this.list('timetable_sessions') as PlannerData['timetable'],
+      events: this.list('calendar_events') as PlannerData['events'],
+      plans: this.list('planned_study_sessions') as PlannedStudy[],
+      sessions: this.list('study_sessions') as PlannerData['sessions'],
+      subjects: this.list('subjects') as PlannerData['subjects'],
+      topics: this.list('topics') as PlannerData['topics'],
+    };
+  }
+
+  previewStudyPlan(startAt: string, endAt: string): PlannedStudy[] {
+    const start = Date.parse(startAt), end = Date.parse(endAt);
+    validateStudyPlan(this.plannerData(), [], start, end);
+    return generateStudyPlan(this.plannerData(), start, end);
+  }
+
+  saveStudyPlan(startAt: string, endAt: string, proposals: PlannedStudy[]): void {
+    const start = Date.parse(startAt), end = Date.parse(endAt);
+    if (start < Date.now() - 60_000) throw new Error('The planning window has started. Generate a new preview.');
+    if (!Array.isArray(proposals) || !proposals.length) throw new Error('No sessions to save');
+    const data = this.plannerData();
+    validateStudyPlan(data, proposals, start, end);
+    this.db.run('BEGIN');
+    try {
+      this.db.run("UPDATE planned_study_sessions SET status = 'missed' WHERE status = 'planned' AND end_at <= ?", [new Date(start).toISOString()]);
+      for (const plan of data.plans) if (replaceablePlan(plan, start, end)) {
+        this.db.run('DELETE FROM planned_study_sessions WHERE id = ?', [plan.id!]);
+      }
+      for (const plan of proposals) this.db.run(
+        "INSERT INTO planned_study_sessions (task_id, start_at, end_at, locked, status, reason) VALUES (?, ?, ?, ?, 'planned', ?)",
+        [plan.task_id, new Date(plan.start_at).toISOString(), new Date(plan.end_at).toISOString(), plan.locked ? 1 : 0, String(plan.reason || '').slice(0, 500)],
+      );
+      this.db.run('COMMIT');
+    } catch (error) { this.db.run('ROLLBACK'); throw error; }
+    this.persist();
+  }
+
+  markStudyPlan(id: number, status: string): void {
+    if (!Number.isInteger(id) || !['completed', 'missed', 'cancelled'].includes(status)) throw new Error('Invalid plan update');
+    const plan = this.get('planned_study_sessions', id) as PlannedStudy | undefined;
+    if (!plan || plan.status !== 'planned') throw new Error('Only planned sessions can be updated');
+    this.db.run('UPDATE planned_study_sessions SET status = ? WHERE id = ?', [status, id]);
+    this.persist();
+  }
+
   get(entity: string, id: number): unknown | undefined {
+    this.assertEntity(entity);
     this.assertEntity(entity);
     const primaryKey = entity === 'task_workflows' ? 'task_id' : 'id';
     const row = this.rows(entity, `SELECT * FROM ${entity} WHERE ${primaryKey} = ?`, [id])[0] as Record<string, unknown> | undefined;
@@ -1092,6 +1143,7 @@ export class AmsDatabase {
 
   create(entity: string, input: Record<string, unknown>): unknown {
     this.assertEntity(entity);
+    if (entity === 'planned_study_sessions') throw new Error('Use the study planner to change plans');
     this.validate(entity, input);
     const columns = ENTITY_COLUMNS[entity].filter(column => column in input);
     if (!columns.length) throw new Error('No valid fields supplied');
@@ -1115,6 +1167,7 @@ export class AmsDatabase {
 
   update(entity: string, id: number, input: Record<string, unknown>): unknown {
     this.assertEntity(entity);
+    if (entity === 'planned_study_sessions') throw new Error('Use the study planner to change plans');
     const existing = this.get(entity, id) as Record<string, unknown> | undefined;
     if (!existing) throw new Error('Record not found');
     const normalized = { ...existing, ...input };
@@ -1238,6 +1291,7 @@ export class AmsDatabase {
 
   delete(entity: string, id: number): void {
     this.assertEntity(entity);
+    if (entity === 'planned_study_sessions') throw new Error('Use the study planner to change plans');
     if (entity === 'tasks' && this.get('task_workflows', id)) {
       throw new Error('Delegated tasks with activity or review history cannot be deleted; cancel them instead');
     }
@@ -1255,12 +1309,6 @@ export class AmsDatabase {
     }
     this.db.run(`DELETE FROM ${entity} WHERE id = ?`, [id]);
     this.persist();
-  }
-
-  custom(sql: string, params: unknown[] = []): unknown[] {
-    const forbidden = /^\s*(insert|update|delete|drop|alter|create|pragma|attach|detach)/i;
-    if (forbidden.test(sql)) throw new Error('Only read-only analytical queries are allowed');
-    return this.rows('_custom', sql, params);
   }
 
   backup(destination: string): void {

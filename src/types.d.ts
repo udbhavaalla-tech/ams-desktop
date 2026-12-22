@@ -16,10 +16,14 @@ interface AmsDb {
   transitionTask(id: number, status: string): Promise<void>;
   submitTask(taskId: number, assignmentId: number, output: string, notes?: string): Promise<any>;
   reviewTask(taskId: number, decision: string, feedback: string, reviewer?: string): Promise<any>;
-  query(sql: string, params?: unknown[]): Promise<any[]>;
 }
 
 interface AmsApi {
+  planner: {
+    preview(start: string, end: string): Promise<import('./shared/studyPlanner').PlannedStudy[]>;
+    save(start: string, end: string, plans: import('./shared/studyPlanner').PlannedStudy[]): Promise<void>;
+    mark(id: number, status: string): Promise<void>;
+  };
   getStatus(): Promise<{ ready: boolean; error: string }>;
   db: AmsDb;
   backup(): Promise<string | null>;

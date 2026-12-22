@@ -1,3 +1,4 @@
+import { queryTestDatabase } from "./database-test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -89,7 +90,7 @@ describe('agent schema compatibility migration', () => {
     await createFixture(remoteSchema);
     await openAppDatabase();
 
-    const taskMap = database.custom('SELECT * FROM agent_schema_compatibility_id_map') as Array<Record<string, unknown>>;
+    const taskMap = queryTestDatabase(database, 'SELECT * FROM agent_schema_compatibility_id_map') as Array<Record<string, unknown>>;
     const mappedReviewTask = taskMap.find(row => row.entity === 'agent_tasks' && row.source_id === 42);
     const targetTaskId = Number(mappedReviewTask?.target_id);
     expect(targetTaskId).toBeGreaterThan(100);
@@ -109,7 +110,7 @@ describe('agent schema compatibility migration', () => {
     expect(await database.list('ai_agent_tools')).toHaveLength(1);
     expect(await database.list('task_agents')).toHaveLength(3);
     expect(await database.list('task_tools')).toHaveLength(1);
-    expect(database.custom('SELECT id, status, agent_ids, tool_ids FROM compat_source_agent_tasks ORDER BY id')).toEqual([
+    expect(queryTestDatabase(database, 'SELECT id, status, agent_ids, tool_ids FROM compat_source_agent_tasks ORDER BY id')).toEqual([
       { id: 42, status: 'review', agent_ids: '[11,12]', tool_ids: '[7]' },
       { id: 43, status: 'approved', agent_ids: '[11]', tool_ids: '[]' },
     ]);
@@ -131,7 +132,7 @@ describe('agent schema compatibility migration', () => {
       { id: 50, activity_type: 'task_created', description: 'Legacy task event' },
     ]);
     expect(await database.list('task_activity')).toHaveLength(2);
-    expect(database.custom('SELECT id, elapsed_seconds, paused_seconds, status FROM compat_source_work_sessions ORDER BY id')).toEqual([
+    expect(queryTestDatabase(database, 'SELECT id, elapsed_seconds, paused_seconds, status FROM compat_source_work_sessions ORDER BY id')).toEqual([
       { id: 60, elapsed_seconds: 180, paused_seconds: 30, status: 'paused' },
       { id: 61, elapsed_seconds: 300, paused_seconds: 0, status: 'completed' },
     ]);
@@ -147,13 +148,13 @@ describe('agent schema compatibility migration', () => {
     }));
 
     for (const table of ['ai_divisions', 'ai_tools', 'ai_agents', 'agent_tasks', 'agent_activity', 'work_sessions']) {
-      const archivedCount = Number(database.custom(`SELECT COUNT(*) AS count FROM compat_source_${table}`)[0].count);
+      const archivedCount = Number(queryTestDatabase(database, `SELECT COUNT(*) AS count FROM compat_source_${table}`)[0].count);
       const mapCount = taskMap.filter(row => row.entity === table).length;
       expect(archivedCount).toBeGreaterThan(0);
       expect(mapCount).toBe(archivedCount);
     }
-    expect(database.custom('SELECT * FROM pragma_foreign_key_check')).toHaveLength(0);
-    expect(database.custom("SELECT id, name FROM schema_migrations WHERE id IN (4, 6, 7) ORDER BY id")).toMatchObject([
+    expect(queryTestDatabase(database, 'SELECT * FROM pragma_foreign_key_check')).toHaveLength(0);
+    expect(queryTestDatabase(database, "SELECT id, name FROM schema_migrations WHERE id IN (4, 6, 7) ORDER BY id")).toMatchObject([
       { id: 4, name: 'ai_agents_corner' },
       { id: 6, name: 'task_delegation_and_director_review' },
       { id: 7, name: 'agent_schema_compatibility' },
@@ -163,8 +164,8 @@ describe('agent schema compatibility migration', () => {
     initialized = false;
     await openAppDatabase();
     expect((await database.list('ai_agents')).map((row: any) => row.id).sort()).toEqual([11, 12]);
-    expect(database.custom('SELECT * FROM agent_schema_compatibility_id_map')).toHaveLength(taskMap.length);
-    expect(database.custom('SELECT * FROM pragma_foreign_key_check')).toHaveLength(0);
+    expect(queryTestDatabase(database, 'SELECT * FROM agent_schema_compatibility_id_map')).toHaveLength(taskMap.length);
+    expect(queryTestDatabase(database, 'SELECT * FROM pragma_foreign_key_check')).toHaveLength(0);
   });
 
   it('leaves the existing normalized local schema and records intact', async () => {
@@ -192,9 +193,9 @@ describe('agent schema compatibility migration', () => {
     expect(await database.list('ai_agents')).toMatchObject([
       { name: 'Existing local agent', responsibility: 'Preserve this record' },
     ]);
-    expect(database.custom("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'compat_source_%'")).toHaveLength(0);
-    expect(database.custom('SELECT * FROM pragma_foreign_key_check')).toHaveLength(0);
-    expect(database.custom("SELECT id, name FROM schema_migrations WHERE id = 7")).toMatchObject([
+    expect(queryTestDatabase(database, "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'compat_source_%'")).toHaveLength(0);
+    expect(queryTestDatabase(database, 'SELECT * FROM pragma_foreign_key_check')).toHaveLength(0);
+    expect(queryTestDatabase(database, "SELECT id, name FROM schema_migrations WHERE id = 7")).toMatchObject([
       { id: 7, name: 'agent_schema_compatibility' },
     ]);
   });

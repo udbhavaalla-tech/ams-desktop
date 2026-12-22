@@ -6,7 +6,7 @@ Use Academics to create programmes, semesters, subjects, units and topics. Mark 
 
 ## Calendar
 
-Switch between Month, Week, Day and Agenda. Add calendar events below the calendar. Events support subjects, locations and basic recurrence metadata.
+Switch between Month, Week, Day and Agenda. Add calendar events using Manage Events. Events support subjects, locations and daily, weekly or monthly recurrence. Editing an event changes its entire series. Agenda shows recurring occurrences for the next 365 days.
 
 ## Timetable
 

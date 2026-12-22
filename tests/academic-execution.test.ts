@@ -1,3 +1,4 @@
+import { queryTestDatabase } from "./database-test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -82,8 +83,8 @@ describe('academic execution links and calendar occurrences', () => {
       duration_minutes: 25,
       topic_id: null,
     }));
-    expect(await database.custom("SELECT name FROM pragma_table_info('study_sessions') WHERE name = 'topic_id'")).toHaveLength(1);
-    expect(await database.custom("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_study_topic'")).toHaveLength(1);
+    expect(await queryTestDatabase(database, "SELECT name FROM pragma_table_info('study_sessions') WHERE name = 'topic_id'")).toHaveLength(1);
+    expect(await queryTestDatabase(database, "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_study_topic'")).toHaveLength(1);
   });
 
   it('persists valid topic/task links and rejects a topic from another subject', async () => {

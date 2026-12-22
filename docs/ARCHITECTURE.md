@@ -17,3 +17,7 @@ The Electron main process owns the SQLite database and native OS APIs. The rende
 ## Persistence
 
 SQL.js provides a full SQLite database file in the Electron user-data directory. Every write re-exports the database to `ams.sqlite`, which keeps persistence reliable and portable. Foreign keys are enabled and migrations are transactionally tracked in `schema_migrations`.
+
+## Academic planning
+
+`src/shared/studyPlanner.ts` allocates sessions from explicit availability, fixed calendar and timetable commitments, task priorities and recorded study time. The main process generates and validates proposals against current records. Named `planner:preview`, `planner:save` and `planner:mark` IPC operations expose the workflow. Migration 9 stores planned sessions; saving is transactional and preserves locked sessions. The renderer cannot issue SQL.

@@ -2,6 +2,11 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('ams', {
   getStatus: () => ipcRenderer.invoke('app:status'),
+  planner: {
+    preview: (start: string, end: string) => ipcRenderer.invoke('planner:preview', start, end),
+    save: (start: string, end: string, plans: import('../src/shared/studyPlanner').PlannedStudy[]) => ipcRenderer.invoke('planner:save', start, end, plans),
+    mark: (id: number, status: string) => ipcRenderer.invoke('planner:mark', id, status),
+  },
   db: {
     list: (entity: string, orderBy?: string) => ipcRenderer.invoke('db:list', entity, orderBy),
     get: (entity: string, id: number) => ipcRenderer.invoke('db:get', entity, id),
@@ -19,7 +24,6 @@ contextBridge.exposeInMainWorld('ams', {
       ipcRenderer.invoke('task:submit', taskId, assignmentId, output, notes),
     reviewTask: (taskId: number, decision: string, feedback: string, reviewer?: string) =>
       ipcRenderer.invoke('task:review', taskId, decision, feedback, reviewer),
-    query: (sql: string, params?: unknown[]) => ipcRenderer.invoke('db:query', sql, params),
   },
   backup: () => ipcRenderer.invoke('backup:create'),
   restore: () => ipcRenderer.invoke('backup:restore'),

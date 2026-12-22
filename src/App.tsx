@@ -12,6 +12,7 @@ import Analytics from './pages/Analytics';
 import Settings from './pages/Settings';
 import AIAgentsCorner from './pages/AIAgentsCorner';
 import TaskDelegation from './pages/TaskDelegation';
+import StudyPlanner from './pages/StudyPlanner';
 
 type NavigationLink = { label: string; short: string; path: string; icon: string };
 type NavigationGroup = { group: string; links: NavigationLink[] };
@@ -22,6 +23,7 @@ const navigation: NavigationGroup[] = [
     { label: 'Study Sessions', short: 'Focus', path: '/study', icon: 'study' },
   ] },
   { group: 'Plan', links: [
+    { label: 'Adaptive Study Planner', short: 'Planner', path: '/planner', icon: 'study' },
     { label: 'Calendar', short: 'Calendar', path: '/calendar', icon: 'calendar' },
     { label: 'Timetable', short: 'Timetable', path: '/timetable', icon: 'timetable' },
     { label: 'Tasks and Assignments', short: 'Tasks', path: '/tasks', icon: 'tasks' },
@@ -153,6 +155,7 @@ function Layout() {
             <Route path="/reminders" element={<Reminders />} />
             <Route path="/habits" element={<Habits />} />
             <Route path="/study" element={<StudySessions />} />
+            <Route path="/planner" element={<StudyPlanner />} />
             <Route path="/analytics" element={<Analytics />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="/ai-agents" element={<AIAgentsCorner />} />
