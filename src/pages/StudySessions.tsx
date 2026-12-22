@@ -33,6 +33,7 @@ interface StudySession {
 
 interface Task { id: number; title: string; subject_id?: number | null; topic_id?: number | null; status?: string; }
 interface Topic { id: number; name: string; unit_id: number; }
+interface Unit { id: number; name: string; subject_id: number; }
 
 export default function StudySessions() {
   const [searchParams] = useSearchParams();
@@ -44,11 +45,13 @@ export default function StudySessions() {
   const sessionsResult = useRows('study_sessions', 'started_at DESC');
   const tasksResult = useRows<Task>('tasks', 'due_at ASC');
   const topicsResult = useRows<Topic>('topics', 'name ASC');
+  const unitsResult = useRows<Unit>('units', 'name ASC');
 
   const subjects: Subject[] = useMemo(() => subjectsResult.rows || [], [subjectsResult.rows]);
   const sessions: StudySession[] = useMemo(() => sessionsResult.rows || [], [sessionsResult.rows]);
   const tasks: Task[] = tasksResult.rows || [];
   const topics: Topic[] = topicsResult.rows || [];
+  const units: Unit[] = unitsResult.rows || [];
 
   const reloadSessions = sessionsResult.reload;
 
@@ -58,6 +61,21 @@ export default function StudySessions() {
     subjects.forEach((s) => map.set(s.id, s));
     return map;
   }, [subjects]);
+
+  const topicOptions = useMemo(() => {
+    const unitsMap = new Map(units.map((unit) => [unit.id, unit]));
+    return topics.flatMap((topic) => {
+      const unit = unitsMap.get(topic.unit_id);
+      if (!unit) return [];
+      const subject = subjectsMap.get(unit.subject_id);
+      return [{
+        ...topic,
+        subject_id: unit.subject_id,
+        label: `${subject?.name || 'Unknown subject'} · ${unit.name} · ${topic.name}`,
+      }];
+    });
+  }, [topics, units, subjectsMap]);
+  const topicsMap = useMemo(() => new Map(topicOptions.map((topic) => [topic.id, topic])), [topicOptions]);
 
   // 1. Focus timer state is backed by a single active database session.
   const [timerTitle, setTimerTitle] = useState<string>('');
@@ -83,10 +101,14 @@ export default function StudySessions() {
       }
     }
     if (topicId && !taskId) {
-      const topic = topics.find((item) => String(item.id) === topicId);
-      if (topic) { setTimerTopicId(topicId); setTimerTitle(`Study: ${topic.name}`); }
+      const topic = topicOptions.find((item) => String(item.id) === topicId);
+      if (topic) {
+        setTimerTopicId(topicId);
+        setTimerSubjectId(String(topic.subject_id));
+        setTimerTitle(`Study: ${topic.name}`);
+      }
     }
-  }, [searchParams, tasks, topics]);
+  }, [searchParams, tasks, topicOptions]);
 
   useEffect(() => {
     let mounted = true;
@@ -114,6 +136,36 @@ export default function StudySessions() {
   const [manualDate, setManualDate] = useState<string>(() => formatDate(new Date()));
   const [manualDuration, setManualDuration] = useState<number>(30);
   const [manualNotes, setManualNotes] = useState<string>('');
+
+  const timerTopicOptions = useMemo(
+    () => topicOptions.filter((topic) => !timerSubjectId || String(topic.subject_id) === timerSubjectId),
+    [topicOptions, timerSubjectId],
+  );
+  const manualTopicOptions = useMemo(
+    () => topicOptions.filter((topic) => !manualSubjectId || String(topic.subject_id) === manualSubjectId),
+    [topicOptions, manualSubjectId],
+  );
+
+  const changeTimerSubject = (subjectId: string) => {
+    setTimerSubjectId(subjectId);
+    const selectedTopic = topicsMap.get(Number(timerTopicId));
+    if (!subjectId || !selectedTopic || String(selectedTopic.subject_id) !== subjectId) setTimerTopicId('');
+  };
+  const changeManualSubject = (subjectId: string) => {
+    setManualSubjectId(subjectId);
+    const selectedTopic = topicsMap.get(Number(manualTopicId));
+    if (!subjectId || !selectedTopic || String(selectedTopic.subject_id) !== subjectId) setManualTopicId('');
+  };
+  const changeTimerTopic = (topicId: string) => {
+    setTimerTopicId(topicId);
+    const selectedTopic = topicsMap.get(Number(topicId));
+    if (selectedTopic) setTimerSubjectId(String(selectedTopic.subject_id));
+  };
+  const changeManualTopic = (topicId: string) => {
+    setManualTopicId(topicId);
+    const selectedTopic = topicsMap.get(Number(topicId));
+    if (selectedTopic) setManualSubjectId(String(selectedTopic.subject_id));
+  };
 
   // Synchronize timer interval using elapsedSeconds from business.ts
   useEffect(() => {
@@ -350,7 +402,7 @@ export default function StudySessions() {
     }
   }, []);
 
-  const displayError = error || subjectsResult.error || sessionsResult.error || tasksResult.error || topicsResult.error;
+  const displayError = error || subjectsResult.error || sessionsResult.error || tasksResult.error || topicsResult.error || unitsResult.error;
 
   return (
     <div className="page-screen page-study">
@@ -407,7 +459,7 @@ export default function StudySessions() {
 
             <select
               value={timerSubjectId}
-              onChange={(e) => setTimerSubjectId(e.target.value)}
+              onChange={(e) => changeTimerSubject(e.target.value)}
               disabled={running || Boolean(activeSessionId)}
               style={{
                 width: '100%',
@@ -433,8 +485,8 @@ export default function StudySessions() {
             }} disabled={running || Boolean(activeSessionId)}>
               <option value="">No linked task</option>{tasks.filter((task) => task.status !== 'completed').map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}
             </select>
-            <select value={timerTopicId} onChange={(e) => setTimerTopicId(e.target.value)} disabled={running || Boolean(activeSessionId)}>
-              <option value="">No linked topic</option>{topics.map((topic) => <option key={topic.id} value={topic.id}>{topic.name}</option>)}
+            <select value={timerTopicId} onChange={(e) => changeTimerTopic(e.target.value)} disabled={running || Boolean(activeSessionId)}>
+              <option value="">No linked topic</option>{timerTopicOptions.map((topic) => <option key={topic.id} value={topic.id}>{topic.label}</option>)}
             </select>
 
             <div className="timer-controls" style={{ marginTop: '4px', justifyContent: 'center' }}>
@@ -496,7 +548,7 @@ export default function StudySessions() {
                 Subject
                 <select
                   value={manualSubjectId}
-                  onChange={(e) => setManualSubjectId(e.target.value)}
+                  onChange={(e) => changeManualSubject(e.target.value)}
                 >
                   <option value="">Select subject</option>
                   {subjects.map((sub) => (
@@ -517,8 +569,8 @@ export default function StudySessions() {
                 </select>
               </label>
               <label>Related topic
-                <select value={manualTopicId} onChange={(e) => setManualTopicId(e.target.value)}>
-                  <option value="">None</option>{topics.map((topic) => <option key={topic.id} value={topic.id}>{topic.name}</option>)}
+                <select value={manualTopicId} onChange={(e) => changeManualTopic(e.target.value)}>
+                  <option value="">None</option>{manualTopicOptions.map((topic) => <option key={topic.id} value={topic.id}>{topic.label}</option>)}
                 </select>
               </label>
 

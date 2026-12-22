@@ -230,6 +230,104 @@ export function studySessionMinutes(session: {
   return elapsedSeconds > 0 ? elapsedSeconds / 60 : Number(session.duration_minutes) || 0;
 }
 
+export function studyTopicMatchesSubject(topicSubjectId: number, subjectId: number): boolean {
+  return Number.isInteger(topicSubjectId) && Number.isInteger(subjectId) && topicSubjectId === subjectId;
+}
+
+export interface TimetableCalendarRow {
+  id: number | string;
+  title: string;
+  subject_id?: number | string | null;
+  day_of_week: number | string;
+  start_time: string;
+  end_time: string;
+  location?: string | null;
+  recurrence?: string | null;
+  active?: number | boolean | null;
+}
+
+export interface TimetableCalendarSubject {
+  id: number | string;
+  name: string;
+  code?: string | null;
+  color?: string | null;
+}
+
+export interface TimetableOccurrence {
+  id: string;
+  sourceId: number | string;
+  title: string;
+  subjectId?: number | string | null;
+  subjectName?: string;
+  color?: string;
+  date: Date;
+  endDate: Date;
+  timeLabel: string;
+  location?: string | null;
+}
+
+function parseClockTime(value: string): [number, number] | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  return match ? [Number(match[1]), Number(match[2])] : null;
+}
+
+export function expandTimetableOccurrences(
+  sessions: TimetableCalendarRow[],
+  subjects: TimetableCalendarSubject[],
+  rangeStart: Date,
+  rangeEnd: Date,
+): TimetableOccurrence[] {
+  if (!Number.isFinite(rangeStart.getTime()) || !Number.isFinite(rangeEnd.getTime()) || rangeEnd < rangeStart) {
+    return [];
+  }
+
+  const subjectMap = new Map(subjects.map(subject => [String(subject.id), subject]));
+  const firstDay = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), rangeStart.getDate());
+  const lastDay = new Date(rangeEnd.getFullYear(), rangeEnd.getMonth(), rangeEnd.getDate());
+  const occurrences: TimetableOccurrence[] = [];
+
+  for (const session of sessions) {
+    if (session.active !== undefined && session.active !== null &&
+      session.active !== true && Number(session.active) !== 1) continue;
+
+    const recurrence = session.recurrence || 'weekly';
+    if (recurrence !== 'weekly' && recurrence !== 'daily') continue;
+    const dayOfWeek = Number(session.day_of_week);
+    if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6) continue;
+    const startTime = parseClockTime(session.start_time);
+    const endTime = parseClockTime(session.end_time);
+    if (!startTime || !endTime || startTime[0] * 60 + startTime[1] >= endTime[0] * 60 + endTime[1]) continue;
+
+    const subject = session.subject_id === null || session.subject_id === undefined
+      ? undefined
+      : subjectMap.get(String(session.subject_id));
+    for (const day = new Date(firstDay); day <= lastDay; day.setDate(day.getDate() + 1)) {
+      if (recurrence === 'weekly' && day.getDay() !== dayOfWeek) continue;
+      const start = new Date(day);
+      start.setHours(startTime[0], startTime[1], 0, 0);
+      const end = new Date(day);
+      end.setHours(endTime[0], endTime[1], 0, 0);
+      const label = subject
+        ? `${subject.name}${subject.code ? ` (${subject.code})` : ''}`
+        : session.title;
+      occurrences.push({
+        id: `timetable-${session.id}-${formatDate(day)}`,
+        sourceId: session.id,
+        title: label || 'Class Session',
+        subjectId: session.subject_id,
+        subjectName: subject?.name,
+        color: subject?.color || undefined,
+        date: start,
+        endDate: end,
+        timeLabel: `${session.start_time} - ${session.end_time}`,
+        location: session.location || null,
+      });
+    }
+  }
+
+  return occurrences.sort((left, right) => left.date.getTime() - right.date.getTime() || left.id.localeCompare(right.id));
+}
+
 export function analyticsFromRecords(records: {
   studySessions: Array<{
     duration_minutes: number;

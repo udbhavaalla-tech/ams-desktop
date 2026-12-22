@@ -3,7 +3,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import initSqlJs, { Database, SqlJsStatic, type SqlValue } from 'sql.js';
 import { migrations, initialAcademicProfilePreset } from '../src/shared/schema';
-import { findTimetableConflict } from '../src/shared/business';
+import { findTimetableConflict, studyTopicMatchesSubject } from '../src/shared/business';
 
 const ENTITY_COLUMNS: Record<string, string[]> = {
   programmes: ['name', 'code', 'description', 'start_date', 'end_date', 'status'],
@@ -1316,6 +1316,20 @@ export class AmsDatabase {
     }
     if (entity === 'habit_entries') {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input.entry_date || ''))) throw new Error('Invalid entry date');
+    }
+    if (entity === 'study_sessions' && input.topic_id !== null && input.topic_id !== undefined &&
+      String(input.topic_id).trim() !== '') {
+      const topic = this.rows(
+        'topics',
+        'SELECT u.subject_id FROM topics t JOIN units u ON u.id = t.unit_id WHERE t.id = ?',
+        [input.topic_id],
+      ) as Array<{ subject_id: number }>;
+      if (!topic.length) throw new Error('Selected study topic does not exist');
+      if (input.subject_id !== null && input.subject_id !== undefined &&
+        String(input.subject_id).trim() !== '' &&
+        !studyTopicMatchesSubject(Number(topic[0].subject_id), Number(input.subject_id))) {
+        throw new Error('Selected study topic does not belong to the selected subject');
+      }
     }
     if (entity === 'availability' || entity === 'timetable_sessions') {
       if (input.start_time && input.end_time && String(input.start_time) >= String(input.end_time)) {

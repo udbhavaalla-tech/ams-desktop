@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useRows } from '../hooks/useRows';
 import { Empty, Loading, PageHeading, ErrorBanner, SegmentedControl } from '../components/ui';
 import { Crud, type Field } from '../components/Crud';
+import { expandTimetableOccurrences, type TimetableCalendarRow, type TimetableCalendarSubject } from '../shared/business';
 import {
   format,
   addDays,
@@ -80,7 +81,7 @@ interface UnifiedItem {
   endDate?: Date;
   allDay: boolean;
   timeLabel: string;
-  type: 'calendar' | 'task' | 'study';
+  type: 'calendar' | 'task' | 'study' | 'timetable';
   eventType?: string;
   color?: string;
   location?: string;
@@ -134,6 +135,12 @@ export default function Calendar(): JSX.Element {
     rows: studySessions = [],
     loading: loadingSessions,
   } = useRows('study_sessions');
+
+  const {
+    rows: timetableSessions = [],
+    loading: loadingTimetable,
+    error: errorTimetable,
+  } = useRows<TimetableCalendarRow>('timetable_sessions');
 
   const {
     rows: subjects = [],
@@ -258,9 +265,52 @@ export default function Calendar(): JSX.Element {
       });
     });
 
+    const timetableSubjects: TimetableCalendarSubject[] = subjects.map((subject: Subject) => ({
+      id: subject.id,
+      name: subject.name,
+      code: subject.code,
+      color: subject.color,
+    }));
+    const timetableStart = viewMode === 'day'
+      ? startOfDay(selectedDate)
+      : viewMode === 'week'
+        ? startOfWeek(currentDate, { weekStartsOn: 0 })
+        : viewMode === 'agenda'
+          ? startOfDay(currentDate)
+          : startOfWeek(startOfMonth(currentDate), { weekStartsOn: 0 });
+    const timetableEnd = viewMode === 'day'
+      ? endOfDay(selectedDate)
+      : viewMode === 'week'
+        ? endOfDay(addDays(timetableStart, 6))
+        : viewMode === 'agenda'
+          ? endOfDay(addDays(currentDate, 365))
+          : endOfDay(addDays(timetableStart, 41));
+    expandTimetableOccurrences(
+      timetableSessions,
+      timetableSubjects,
+      timetableStart,
+      timetableEnd,
+    ).forEach((occurrence) => {
+      items.push({
+        id: occurrence.id,
+        rawId: occurrence.sourceId,
+        title: occurrence.title,
+        displayTitle: `🗓 ${occurrence.title}`,
+        date: occurrence.date,
+        endDate: occurrence.endDate,
+        allDay: false,
+        timeLabel: occurrence.timeLabel,
+        type: 'timetable',
+        eventType: 'class',
+        color: occurrence.color || '#38bdf8',
+        location: occurrence.location || undefined,
+        subjectName: occurrence.subjectName,
+      });
+    });
+
     // Sort chronologically
     return items.sort((a, b) => a.date.getTime() - b.date.getTime());
-  }, [calendarEvents, tasks, studySessions, subjectMap]);
+  }, [calendarEvents, tasks, studySessions, timetableSessions, subjects, subjectMap, viewMode, selectedDate, currentDate]);
 
   // Navigation handlers
   const handlePrev = () => {
@@ -392,7 +442,7 @@ export default function Calendar(): JSX.Element {
     ];
   }, [subjects]);
 
-  const isLoading = loadingEvents || loadingTasks || loadingSessions;
+  const isLoading = loadingEvents || loadingTasks || loadingSessions || loadingTimetable;
 
   return (
     <div className="page-screen page-calendar" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
@@ -432,6 +482,7 @@ export default function Calendar(): JSX.Element {
       </div>
 
       {errorEvents && <ErrorBanner message={errorEvents} />}
+      {errorTimetable && <ErrorBanner message={errorTimetable} />}
 
       {/* Event CRUD Section */}
       {showCrud && (

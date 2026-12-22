@@ -323,6 +323,9 @@ export const migrations: Array<[number, string, string]> = [
     CREATE INDEX IF NOT EXISTS idx_task_agents_agent ON task_agents(agent_id, task_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_focus_session ON study_sessions(status) WHERE status IN ('running', 'paused');
   `],
+  [8, 'study_topic_index', `
+    CREATE INDEX IF NOT EXISTS idx_study_topic ON study_sessions(topic_id);
+  `],
 ];
 
 export interface AIAgentPresetMember {
