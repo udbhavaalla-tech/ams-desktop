@@ -2,7 +2,7 @@
 
 ## Baseline and current state
 
-- Branch `codex/ams-development-20261222`, base `5ca5fed`. The worktree contains the prior calendar and IPC changes plus the planner increment. The original Copilot worktree and `master` were not modified.
+- Branch `ciel/ams-desktop-updates-2026-12-12`, base `5ca5fed`. The worktree contains the prior calendar and IPC changes plus the planner increment. The original Copilot worktree and `master` were not modified.
 - Electron owns SQL.js persistence, migrations and native APIs. React and TypeScript run in the isolated renderer; preload exposes named IPC operations. Vite builds the renderer.
 - Existing modules cover academics, tasks and delegation, calendar, timetable, study sessions, reminders, habits, analytics, agent registry and backup/restore. Agent execution is local record keeping.
 - Current milestone: 1, Academic Intelligence. Planner preview, reviewed persistence and conflict checks are implemented. Examination readiness, revision history and their integration remain pending.

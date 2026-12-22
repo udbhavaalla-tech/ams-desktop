@@ -69,3 +69,8 @@
 - Inspected `app.asar` and confirmed the planner IPC and renderer are included. Signing was skipped because no certificate was configured.
 - Updated the existing local desktop shortcut to the new unpacked build and backed up the previous shortcut. No production database was opened during packaging.
 - Commit `9b7f6a3` was pushed to the development branch. Milestone 1 remains in progress; backup/restore and interactive planner verification remain open.
+
+## 2026-12-22 — Branch consolidation
+
+- Fast-forwarded `ciel/ams-desktop-updates-2026-12-12` to `b5bbdf5`, renamed the local development branch to match, and removed the redundant remote `codex/ams-development-20261222` branch after verifying both tips were identical.
+- Continue development on the `ciel` branch. The desktop shortcut still points to the same worktree and build.
